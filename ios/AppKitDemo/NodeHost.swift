@@ -29,6 +29,11 @@ final class NodeHost: ObservableObject {
 
     let app = HostedApp.current
 
+    /// Present only in builds made with LOCAL_RIVER=1.
+    private let localRiver = Bundle.main.url(forResource: "LocalRiver", withExtension: nil)
+    private var usesLocalRiver: Bool { app.id == "river" && localRiver != nil }
+    private var localInstanceId: String?
+
     @Published private(set) var status: NodeStatus?
     @Published private(set) var info: NodeInfo?
     @Published private(set) var lastError: String?
@@ -63,6 +68,7 @@ final class NodeHost: ObservableObject {
     /// What the app wants: the node running (foreground) or stopped.
     private var wantRunning = false
     private var reconciler: Task<Void, Never>?
+    private var restartRequested = false
     /// Restarts after a network change, within the current minute.
     private var networkRestarts: [Date] = []
 
@@ -71,7 +77,8 @@ final class NodeHost: ObservableObject {
     static let maxNetworkRestartsPerMinute = 2
 
     private init() {
-        directories = try? NodeDirectories.standard(folder: HostedApp.current.storageFolder)
+        let local = HostedApp.current.id == "river" && Bundle.main.url(forResource: "LocalRiver", withExtension: nil) != nil
+        directories = try? NodeDirectories.standard(folder: HostedApp.current.storageFolder + (local ? "-local" : ""))
         let app = HostedApp.current
         alertGrant = AlertGrant(rawValue: defaults.string(forKey: app.key("alerts")) ?? "") ?? .notAsked
         welcomeSeen = defaults.bool(forKey: app.key("welcomeSeen"))
@@ -94,10 +101,11 @@ final class NodeHost: ObservableObject {
     /// The loopback port this installation asks for on every start, so web
     /// app storage keeps one origin. Chosen once, before the first start.
     private func preferredPort() -> UInt16 {
-        let saved = defaults.integer(forKey: app.key("port"))
+        let key = app.key(usesLocalRiver ? "local.port" : "port")
+        let saved = defaults.integer(forKey: key)
         if (1024...65535).contains(saved) { return UInt16(saved) }
         let port = UInt16.random(in: 49152...65000)
-        defaults.set(Int(port), forKey: app.key("port"))
+        defaults.set(Int(port), forKey: key)
         return port
     }
 
@@ -129,6 +137,14 @@ final class NodeHost: ObservableObject {
                 lastError = "This build does not run contracts on Pulley (got \(info.wasmBackend))."
                 return nil
             }
+            if usesLocalRiver {
+                do {
+                    try await installLocalRiver(wsPort: info.wsPort)
+                } catch {
+                    try? await node.stop()
+                    throw error
+                }
+            }
             self.info = info
             self.status = node.status()
             self.lastError = nil
@@ -140,14 +156,13 @@ final class NodeHost: ObservableObject {
     }
 
     private func stopNode() async {
+        restartRequested = false
         guard let node else { return }
         // The session ends before the stop: nothing bound to it may act.
         if info != nil { sessionGeneration += 1 }
         info = nil
         do {
             try await node.stop()
-        } catch MobileError.IncompleteShutdown(let exited, let released, let ms) {
-            lastError = "The node stopped incompletely after \(ms) ms (exited: \(exited), port released: \(released))."
         } catch {
             lastError = "\(error)"
         }
@@ -161,6 +176,10 @@ final class NodeHost: ObservableObject {
             while let self {
                 let want = self.wantsNode
                 let running = self.info != nil
+                if want && running && self.restartRequested {
+                    await self.stopNode()
+                    continue
+                }
                 if want == running { break }
                 if want {
                     if await self.startNode() == nil {
@@ -214,15 +233,16 @@ final class NodeHost: ObservableObject {
     private func networkChanged(available: Bool) {
         let cameBack = available && !networkAvailable
         networkAvailable = available
-        guard cameBack else { return }
+        guard cameBack, let session = info?.session else { return }
         Task {
             try? await Task.sleep(nanoseconds: 10 * 1_000_000_000)
-            guard wantRunning, info != nil, (status?.connectedPeers ?? 0) == 0 else { return }
+            guard wantsNode, networkAvailable, info?.session == session,
+                  (node?.status().connectedPeers ?? 0) == 0 else { return }
             let now = Date()
             networkRestarts = networkRestarts.filter { now.timeIntervalSince($0) < 60 }
             guard networkRestarts.count < Self.maxNetworkRestartsPerMinute else { return }
             networkRestarts.append(now)
-            await stopNode()
+            restartRequested = true
             reconcile()
         }
     }
@@ -238,6 +258,37 @@ final class NodeHost: ObservableObject {
     }
 
     // MARK: Web app
+
+    private func installLocalRiver(wsPort: UInt16) async throws {
+        guard let root = localRiver else { return }
+        let id = try String(contentsOf: root.appendingPathComponent("instance-id"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        localInstanceId = id
+        // A bundled UI changes where the website comes from, never the
+        // node's network. A cached build opens while peers reconnect.
+        let state = try Data(contentsOf: root.appendingPathComponent("state"))
+        guard let node else { throw MobileError.NotRunning }
+        let client = try await connectClient(wsPort: wsPort)
+        // A previous PUT can store the bundle before its network acknowledgement
+        // arrives. Verify its bytes before waiting or installing it again.
+        if let saved = try? await client.get(instanceId: id, returnCode: false, subscribe: false, timeoutMs: 3_000),
+           saved.state == state {
+            return
+        }
+        _ = try await node.waitForPeers(minPeers: 1, timeoutMs: 60_000)
+        do {
+            let put = try await client.put(
+                code: Data(contentsOf: root.appendingPathComponent("contract.wasm")),
+                parameters: Data(contentsOf: root.appendingPathComponent("parameters")),
+                state: state, subscribe: false, timeoutMs: 15_000)
+            guard put.contract.instanceId == id else { throw URLError(.cannotParseResponse) }
+        } catch {
+            // Public propagation may be slow even though the local contract
+            // has accepted the update. Only accept the exact bundled state.
+            guard let saved = try? await client.get(instanceId: id, returnCode: false, subscribe: false, timeoutMs: 3_000),
+                  saved.state == state else { throw error }
+        }
+    }
 
     /// Wait until the node has joined the network through at least one peer.
     func waitForPeers(timeoutMs: UInt64 = 60_000) async -> Bool {
@@ -257,12 +308,12 @@ final class NodeHost: ObservableObject {
     var hasSavedPage: Bool {
         guard let directories else { return false }
         let cache = directories.cache.appendingPathComponent("network/webapp_cache", isDirectory: true)
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? []
-        return entries.contains { $0.hasPrefix(app.instanceId) }
+        return FileManager.default.fileExists(
+            atPath: cache.appendingPathComponent("\(localInstanceId ?? app.instanceId).hash").path)
     }
 
     func webURL() -> URL? {
-        guard let node, let text = try? node.webUrl(contractId: app.instanceId) else { return nil }
+        guard let node, let text = try? node.webUrl(contractId: localInstanceId ?? app.instanceId) else { return nil }
         return URL(string: text)
     }
 

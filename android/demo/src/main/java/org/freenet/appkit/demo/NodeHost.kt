@@ -12,7 +12,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.freenet.appkit.NodeDirectories
-import org.freenet.mobile.MobileException
 import org.freenet.mobile.MobileNode
 import org.freenet.mobile.NodeEvent
 import org.freenet.mobile.NodeEventListener
@@ -22,6 +21,7 @@ import org.freenet.mobile.NodeSettings
 import org.freenet.mobile.NodeStatus
 import org.freenet.mobile.WasmBackendChoice
 import org.freenet.mobile.buildInfo
+import org.freenet.mobile.connectClient
 
 /** A foreground message alert from the hosted app. */
 data class InAppAlert(val id: String, val title: String, val body: String, val open: () -> Unit)
@@ -46,6 +46,9 @@ enum class AlertGrant(val key: String) {
  */
 object NodeHost {
     val app = HostedApp.current
+    private val usesLocalRiver get() = app == HostedApp.RIVER && BuildConfig.LOCAL_RIVER
+    private lateinit var assets: android.content.res.AssetManager
+    private var localInstanceId: String? = null
 
     private lateinit var directories: NodeDirectories
     private lateinit var prefs: android.content.SharedPreferences
@@ -79,6 +82,7 @@ object NodeHost {
     private var wantRunning = false
     private var welcomeSeen = false
     private var reconciler: Job? = null
+    private var restartRequested = false
     private val networkRestarts = ArrayDeque<Long>()
 
     /** At most this many restarts a minute when the network comes back and the node has no peers. */
@@ -87,7 +91,8 @@ object NodeHost {
     fun init(context: Context) {
         if (::directories.isInitialized) return
         val appContext = context.applicationContext
-        directories = NodeDirectories.standard(appContext, app.storageFolder)
+        assets = appContext.assets
+        directories = NodeDirectories.standard(appContext, app.storageFolder + if (usesLocalRiver) "-local" else "")
         prefs = appContext.getSharedPreferences(app.preferences, Context.MODE_PRIVATE)
         welcomeSeen = WelcomeScreen.isSeen(appContext)
         watchNetwork(appContext)
@@ -109,10 +114,11 @@ object NodeHost {
      * app storage keeps one origin. Chosen once, before the first start.
      */
     private fun preferredPort(): UShort {
-        val saved = prefs.getInt("port", 0)
+        val key = if (usesLocalRiver) "local.port" else "port"
+        val saved = prefs.getInt(key, 0)
         if (saved in 1024..65535) return saved.toUShort()
         val port = (49152..65000).random()
-        prefs.edit().putInt("port", port).apply()
+        prefs.edit().putInt(key, port).apply()
         return port.toUShort()
     }
 
@@ -161,6 +167,14 @@ object NodeHost {
             lastError = "This build does not run contracts on Pulley (got ${started.wasmBackend})."
             null
         } else {
+            if (usesLocalRiver) {
+                try {
+                    installLocalRiver(started.wsPort)
+                } catch (e: Exception) {
+                    runCatching { node.stop() }
+                    throw e
+                }
+            }
             info = started
             status = node.status()
             lastError = null
@@ -172,6 +186,7 @@ object NodeHost {
     }
 
     private suspend fun stopNode() {
+        restartRequested = false
         val node = node ?: return
         // The session ends before the stop: nothing bound to it may act.
         if (info != null) sessionGeneration += 1
@@ -179,9 +194,6 @@ object NodeHost {
         changed()
         try {
             node.stop()
-        } catch (e: MobileException.IncompleteShutdown) {
-            lastError = "The node stopped incompletely after ${e.elapsedMs} ms " +
-                "(exited: ${e.nodeExited}, port released: ${e.portReleased})."
         } catch (e: Exception) {
             lastError = e.message
         }
@@ -195,6 +207,10 @@ object NodeHost {
         reconciler = scope.launch {
             while (true) {
                 val running = info != null
+                if (wantsNode && running && restartRequested) {
+                    stopNode()
+                    continue
+                }
                 if (wantsNode == running) break
                 if (wantsNode) {
                     if (startNode() == null) {
@@ -262,14 +278,15 @@ object NodeHost {
         networkAvailable = available
         changed()
         if (!cameBack) return
+        val session = info?.session ?: return
         scope.launch {
             delay(10_000)
-            if (!wantRunning || info == null || (status?.connectedPeers ?: 0u) > 0u) return@launch
+            if (!wantsNode || !networkAvailable || info?.session != session || (node?.status()?.connectedPeers ?: 0u) > 0u) return@launch
             val now = System.currentTimeMillis()
-            while (networkRestarts.isNotEmpty() && now - networkRestarts.first() > 60_000) networkRestarts.removeFirst()
+            while (networkRestarts.isNotEmpty() && now - networkRestarts.first() >= 60_000) networkRestarts.removeFirst()
             if (networkRestarts.size >= MAX_NETWORK_RESTARTS_PER_MINUTE) return@launch
             networkRestarts.addLast(now)
-            stopNode()
+            restartRequested = true
             reconcile()
         }
     }
@@ -294,11 +311,38 @@ object NodeHost {
     val hasSavedPage: Boolean
         get() {
             val cache = File(directories.cache, "network/webapp_cache")
-            return cache.list()?.any { it.startsWith(app.instanceId) } == true
+            return File(cache, "${localInstanceId ?: app.instanceId}.hash").isFile
         }
 
+    private suspend fun installLocalRiver(port: UShort) {
+        fun read(name: String) = assets.open("LocalRiver/$name").use { it.readBytes() }
+        val id = read("instance-id").decodeToString().trim()
+        localInstanceId = id
+        // Bundled River still uses a public-network node. A cached UI can
+        // reopen immediately while that node reconnects to its peers.
+        val state = read("state")
+        val client = connectClient(port)
+        try {
+            // A PUT can store the update before its network acknowledgement
+            // arrives. Reuse only the exact bundled bytes, never an older UI.
+            val saved = runCatching { client.get(id, false, false, 3_000uL) }.getOrNull()
+            if (saved?.state?.contentEquals(state) != true) {
+                checkNotNull(node).waitForPeers(1u, 60_000uL)
+                try {
+                    val put = client.put(read("contract.wasm"), read("parameters"), state, false, 15_000uL)
+                    check(put.contract.instanceId == id) { "Local River container ID does not match its build." }
+                } catch (e: Exception) {
+                    val installed = runCatching { client.get(id, false, false, 3_000uL) }.getOrNull()
+                    if (installed?.state?.contentEquals(state) != true) throw e
+                }
+            }
+        } finally {
+            client.destroy()
+        }
+    }
+
     fun webUrl(): String? = try {
-        node?.webUrl(app.instanceId)
+        node?.webUrl(localInstanceId ?: app.instanceId)
     } catch (e: Exception) {
         null
     }

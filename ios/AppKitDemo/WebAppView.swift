@@ -165,20 +165,10 @@ struct WebAppView: UIViewRepresentable {
             model.page = .shown
         }
 
-        /// Give the web view this session's embedder secret as a cookie, then
-        /// load. The node answers the shell page and the app's own requests
-        /// only with it; HttpOnly keeps it from page scripts.
+        /// Load the node's shell URL only while its session is current.
         func load(_ url: URL, in webView: WKWebView) {
-            guard let secret = host.info?.embedderSecret, session == host.info?.session,
-                  let cookie = HTTPCookie(properties: [
-                      .name: "freenet-embedder", .value: secret, .domain: url.host ?? "127.0.0.1",
-                      .path: "/", .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
-                      HTTPCookiePropertyKey("HttpOnly"): "TRUE",
-                  ])
-            else { return }
-            webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak webView] in
-                webView?.load(URLRequest(url: url))
-            }
+            guard session != nil, session == host.info?.session else { return }
+            webView.load(URLRequest(url: url))
         }
 
         func attach(_ webView: WKWebView) {

@@ -60,9 +60,9 @@ flowchart TD
   open -- "no" --> join["Wait for the first peer, then open"]
 ```
 
-- The node runs only while the app is open. A stop has one deadline (4.5 s) for draining, node exit and port release; an incomplete stop is reported.
+- The node runs only while the app is open. The host ends the page's session before asking Core to drain requests and stop the node.
 - A later start reads the gateway list saved by the first one, so it never waits on the gateway index; the running node refreshes the list.
-- The page stays on screen with a "Reconnecting" label until the new session has drawn it, and with an "Offline" label while the device has no network. When the network returns and the node still has no peers 10 s later, the host restarts it, at most twice a minute.
+- The page stays on screen with a "Reconnecting" label until the new session has drawn it, and with an "Offline" label while the device has no network. When the network returns and the node still has no peers 10 s later, the host restarts it through the lifecycle loop, at most twice a minute.
 - Bridge messages must come from the page's web view, the right frame and origin, within the size limit and during the session the page was loaded for. Alerts need the user's grant. Permission prompts close when their session ends and their answers are dropped.
 - Links: pages on the session's origin open in place; web links the user taps open in the browser; other schemes are refused.
 
@@ -99,6 +99,41 @@ scripts/build-android-app.sh Release
 ```
 
 Add `APP=atlas` to the app build commands for the Atlas installation.
+
+iOS simulator builds default to **iPhone 18 Pro on iOS 27.2**. Set
+`SIMULATOR_DESTINATION` to use another Xcode destination, for example
+`SIMULATOR_DESTINATION='platform=iOS Simulator,id=<device-uuid>'`.
+
+### Run the local River checkout in simulators
+
+The native libraries build from `../freenet-core`; the local UI builds from
+`../river`, including local edits. Override these with `FREENET_CORE_DIR` and
+`RIVER_DIR`. Package the UI once, then build both apps:
+
+```bash
+scripts/build-river.sh
+scripts/build-ios.sh
+ABIS=arm64-v8a scripts/build-android.sh
+LOCAL_RIVER=1 scripts/build-ios-app.sh Release simulator
+LOCAL_RIVER=1 scripts/build-android-app.sh Debug
+```
+
+River needs its pinned Rust toolchain, matching `dx`, `cargo-make`, `fdev`,
+Python 3, and npm dependencies. `build-river.sh` writes `build/river/LocalRiver`
+using River's committed contract and delegate Wasm. Its signing identity stays
+in the ignored `.river-dev-keys.toml` (`RIVER_DEV_KEY_FILE` overrides it). Keep
+this file: changing the website identity changes where River saves its rooms.
+
+`LOCAL_RIVER=1` bundles the local UI; each embedded node still joins public
+Freenet directly and serves River over loopback. Development builds retain
+separate stores and ports. The host compares the stored contract state with
+the bundle before installing an update, and verifies local state if network
+confirmation is slow. Rebuild River and both apps to pick up UI changes.
+Omit `LOCAL_RIVER=1` to use the published UI.
+
+`scripts/build-ios.sh` includes device and simulator libraries. Use
+`TARGETS=sim` only when a simulator-only framework is wanted; rerun the full
+build before selecting a physical iPhone in Xcode.
 
 ## Store builds
 

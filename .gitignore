@@ -1,5 +1,7 @@
 # Build outputs
 /build/
+/.build/
+/.river-dev-keys.toml
 .DS_Store
 *.xcuserstate
 xcuserdata/
