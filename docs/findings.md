@@ -7,7 +7,7 @@ What the 1.1 Mobile feasibility and supported profiles runs turned up, as of 202
 | 1 | [The iPhone refused Core's Wasm memory reservations](#the-iphone-refused-cores-wasm-memory-reservations) | freenet-core (recommended fix), 1.2 Embedded node and mobile SDK |
 | 2 | [The node cannot start offline in network mode](#the-node-cannot-start-offline-in-network-mode) | freenet-core, 1.2 Embedded node and mobile SDK |
 | 3 | [The node does not move to cellular on its own](#the-node-does-not-move-to-cellular-on-its-own) | 1.2 Embedded node and mobile SDK |
-| 4 | [Phones are full peers on the public network](#phones-are-full-peers-on-the-public-network) | 1.8 Thin-peer role and cellular data budgets |
+| 4 | [Phones are full peers on the public network](#phones-are-full-peers-on-the-public-network) | Bandwidth profile in 1.2 Embedded node and mobile SDK |
 | 5 | [The peer count stays up during an outage](#the-peer-count-stays-up-during-an-outage) | 1.2 Embedded node and mobile SDK |
 | 6 | [Callbacks run on the node's own threads](#callbacks-run-on-the-nodes-own-threads) | 1.2 Embedded node and mobile SDK |
 | 7 | [A local update takes about 45 ms](#a-local-update-takes-about-45-ms) | freenet-core |
@@ -94,7 +94,7 @@ On Wi-Fi the iPhone's node reached 27 peers within two minutes and moved 7.2 MB 
 
 - Evidence: `offline_start` and `transition` before the network change on the iPhone; `watch-wifi-toggle` on the emulator; `watch` runs.
 - Why it matters: cellular data and battery.
-- Next: 1.8 Thin-peer role and cellular data budgets. The harness's `watch` scenario and Core's transport counters (exposed as `node_traffic`) give it per-workload upload and download bytes.
+- Next: the bandwidth profile in 1.2 Embedded node and mobile SDK. The harness's `watch` scenario and Core's transport counters (exposed as `node_traffic`) give it per-workload upload and download bytes.
 
 ## The peer count stays up during an outage
 

@@ -119,7 +119,7 @@ This is a proposal for the plan owner to approve, based on the iPhone 13 mini, S
 | River WebView on iOS | iOS 16 and later, arm64 devices, Pulley, with the provisional Store limits until Core's host code tolerates moving memory |
 | River WebView on Android | Android 9 (API 28) and later. Pulley on arm64-v8a, armeabi-v7a and x86_64 (emulators) |
 | Custom Swift/Kotlin | Put, get, update and subscribe on the same targets. Delegate calls come with 1.2 Embedded node and mobile SDK |
-| Network | Network mode through the public gateway index or gateway overrides. Phones run as full peers until 1.8 Thin-peer role and cellular data budgets lands, which matters on cellular (see [findings](findings.md#phones-are-full-peers-on-the-public-network)) |
+| Network | Network mode through the public gateway index or gateway overrides. Phones run as full peers with the bandwidth profile in 1.2 Embedded node and mobile SDK, which matters on cellular (see [findings](findings.md#phones-are-full-peers-on-the-public-network)) |
 
 ## Running on phones
 
