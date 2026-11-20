@@ -53,7 +53,7 @@ cargo build -p freenet-mobile --lib $(profile_flag)
 log "generate Kotlin bindings"
 kotlin_out="$APPKIT_DIR/android/appkit/src/main/java"
 rm -rf "$kotlin_out/org/freenet/mobile"
-cargo run -q -p freenet-mobile --features bindgen-cli --bin uniffi-bindgen -- \
+cargo run -q $(profile_flag) -p freenet-mobile --features bindgen-cli --bin uniffi-bindgen -- \
   generate --library "$CARGO_TARGET_DIR/$(profile_dir)/libfreenet_mobile.dylib" \
   --language kotlin --out-dir "$kotlin_out"
 

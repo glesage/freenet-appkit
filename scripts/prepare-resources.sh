@@ -13,8 +13,6 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
-RIVER_DIR="${RIVER_DIR:-$APPKIT_DIR/../river}"
-ATLAS_DIR="${ATLAS_DIR:-$APPKIT_DIR/../atlas}"
 fixtures="$APPKIT_DIR/fixtures/protocol/protocol-fixtures.json"
 [ -f "$fixtures" ] || { echo "missing $fixtures; run scripts/generate-fixtures.sh" >&2; exit 1; }
 

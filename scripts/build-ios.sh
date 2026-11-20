@@ -26,7 +26,7 @@ cargo build -p freenet-mobile --lib $(profile_flag)
 log "generate Swift bindings"
 out="$BUILD_DIR/ios/bindings"
 rm -rf "$out" && mkdir -p "$out"
-cargo run -q -p freenet-mobile --features bindgen-cli --bin uniffi-bindgen -- \
+cargo run -q $(profile_flag) -p freenet-mobile --features bindgen-cli --bin uniffi-bindgen -- \
   generate --library "$CARGO_TARGET_DIR/$(profile_dir)/libfreenet_mobile.dylib" \
   --language swift --out-dir "$out"
 

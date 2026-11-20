@@ -9,11 +9,13 @@ config="${1:-Release}"
 kind="${2:-simulator}"
 if [ "$kind" = "device" ]; then
   : "${DEVELOPMENT_TEAM:?set DEVELOPMENT_TEAM to your Apple team ID}"
-  xcodebuild -project ios/AppKitDemo.xcodeproj -scheme AppKitDemo -configuration "$config" \
-    -sdk iphoneos -destination "${DEVICE_ID:+id=$DEVICE_ID}${DEVICE_ID:-generic/platform=iOS}" -derivedDataPath build/ios/DerivedData \
-    DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" -allowProvisioningUpdates build | grep -E "error:|\*\* " || true
+  destination="generic/platform=iOS"
+  if [ -n "${DEVICE_ID:-}" ]; then destination="id=$DEVICE_ID"; fi
+  xcodebuild -quiet -project ios/AppKitDemo.xcodeproj -scheme AppKitDemo -configuration "$config" \
+    -sdk iphoneos -destination "$destination" -derivedDataPath build/ios/DerivedData \
+    DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" -allowProvisioningUpdates build
 else
-  xcodebuild -project ios/AppKitDemo.xcodeproj -scheme AppKitDemo -configuration "$config" \
+  xcodebuild -quiet -project ios/AppKitDemo.xcodeproj -scheme AppKitDemo -configuration "$config" \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios/DerivedData \
-    ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | grep -E "error:|\*\* " || true
+    CODE_SIGNING_ALLOWED=NO build
 fi

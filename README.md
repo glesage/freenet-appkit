@@ -2,7 +2,7 @@
 
 Freenet on iOS and Android: demo apps, a measurement harness, the support matrix and device results for plan 1.1 Mobile feasibility and supported profiles.
 
-The Rust side lives in [freenet-core](https://github.com/freenet/freenet-core) as `crates/mobile` (package `freenet-mobile`). It embeds a node in the app process and exposes it to Swift and Kotlin through [UniFFI](https://mozilla.github.io/uniffi-rs/latest/). This repository packages that library for each platform and builds the apps on it.
+The Rust side lives in the [mobile fork of freenet-core](https://github.com/glesage/freenet-core) as `crates/mobile` (package `freenet-mobile`). It embeds a node in the app process and exposes it to Swift and Kotlin through [UniFFI](https://mozilla.github.io/uniffi-rs/latest/). This repository packages that library for each platform and builds the apps on it.
 
 ```mermaid
 flowchart LR
@@ -59,36 +59,39 @@ Three network profiles. The apps start on Public until you pick another one on t
 
 ## Build and run
 
-Needs Xcode, the Android SDK with NDK r29, Rust with the targets below, and the neighbouring checkouts `../freenet-core`, `../river` and `../atlas`.
+The default build uses Core **0.2.161** from the mobile fork at `98451fe2`, which includes the upstream release and the UniFFI crate. River's published web UI is **30000424**. The room contract comes from River at `7524e092`. The Git revisions are in `scripts/fetch-sources.sh` and the signed website container hashes are in `fixtures/webapps.json`.
+
+### iOS simulator
+
+On an Apple silicon Mac with Xcode, an installed iOS Simulator runtime, Rustup and Python 3, run these commands from the repository root. The first fetch downloads the Git sources. The second reads River and Atlas from public Freenet peers for the offline profile.
 
 ```bash
-rustup target add --toolchain 1.94.0 aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
-```
-
-```bash
-scripts/generate-fixtures.sh
-```
-
-```bash
+scripts/fetch-sources.sh
+(cd build/deps/freenet-core && rustup target add aarch64-apple-ios-sim)
 scripts/fetch-webapps.sh
-```
-
-```bash
 scripts/prepare-resources.sh
+TARGETS=sim scripts/build-ios.sh
+harness/build-ios-app.sh Debug simulator
+open ios/AppKitDemo.xcodeproj
 ```
 
-```bash
-scripts/build-ios.sh && harness/build-ios-app.sh Release simulator
-```
+Select the **AppKitDemo** scheme and an iPhone simulator in Xcode, then press **Run**. The app opens River on the public network. For the bundled version, select **Local (offline)** on the Node screen.
+
+The source checkouts and XCFramework live under `build/`. To include a physical iPhone slice, add `aarch64-apple-ios` to the Core toolchain and run `scripts/build-ios.sh` with its default targets. To regenerate the checked-in protocol values after changing Core, run `scripts/generate-fixtures.sh` before preparing resources.
+
+### Android
+
+Use the same source and resource preparation steps with the Android SDK and NDK r29. Run the Android build from the repository root.
 
 ```bash
+(cd build/deps/freenet-core && rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi)
 scripts/build-android.sh && harness/build-android-app.sh Release
 ```
 
 Then run scenarios. The app runs each scenario itself and writes a JSON result; the harness collects it into `results/`.
 
 ```bash
-harness/run.py ios-sim conformance fixtures native startup lifecycle bridge river atlas storage throughput alerts --profile local
+harness/run.py ios-sim conformance fixtures native startup lifecycle bridge river atlas storage throughput alerts --profile local --config Debug
 ```
 
 ```bash
@@ -112,7 +115,7 @@ harness/report.py
 For the test-gateway profile, start the isolated gateway first and pass its key:
 
 ```bash
-../freenet-core/target/release/examples/isolated_gateway --dir harness/.run/gateway --load fixtures/webapps/river --load fixtures/webapps/atlas --info harness/.run/gateway/info.json
+build/deps/freenet-core/target/release/examples/isolated_gateway --dir harness/.run/gateway --load fixtures/webapps/river --load fixtures/webapps/atlas --info harness/.run/gateway/info.json
 ```
 
 The emulator reaches the Mac at `10.0.2.2`; a phone on the same Wi-Fi needs `--bind <Mac LAN address>`.

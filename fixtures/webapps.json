@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "note": "Website containers read from the public Freenet network on 2026-09-30 with freenet-core examples/fetch_contract. The .code.wasm, .params and .state files are fetched, not committed; these hashes pin them.",
+  "note": "Website containers read from the public Freenet network with freenet-core examples/fetch_contract. River was refreshed on 2026-11-20. Atlas retains its 2026-09-30 baseline. The .code.wasm, .params and .state files are fetched and verified against these hashes.",
   "containers": {
     "river": {
       "instance_id": "raAqMhMG7KUpXBU2SxgCQ3Vh4PYjttxdSWd9ftV7RLv",
@@ -14,14 +14,15 @@
         "sha256": "c5d3d486a8d7b94fdae2cc94ae0eb982943e52b1c41bfa09d5a63f61fb216708"
       },
       "state": {
-        "bytes": 1058661,
-        "sha256": "a925be93fb319999661f1591f33e21e8e1c7339c046a715c073c0c744d62db5c"
+        "bytes": 1381130,
+        "sha256": "199821d586d775937064ac21776402f29e7574de44e89001b88e3fb735530a1f"
       },
-      "web_archive_bytes": 1058496,
+      "web_archive_bytes": 1380964,
+      "published_version": 30000424,
       "fetch": {
-        "node_ready_ms": 1467.727042,
-        "first_peer_ms": 1999.876417,
-        "read_ms": 1308.766458,
+        "node_ready_ms": 558.075541,
+        "first_peer_ms": 836.401916,
+        "read_ms": 1281.354333,
         "read_attempts": 1
       }
     },

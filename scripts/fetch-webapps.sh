@@ -5,6 +5,7 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
+mkdir -p "$APPKIT_DIR/fixtures/webapps"
 cd "$FREENET_CORE_DIR"
 cargo build -q -p freenet-mobile --release --example fetch_contract
 python3 - "$APPKIT_DIR/fixtures/webapps.json" <<'EOF' | while read -r name id; do
