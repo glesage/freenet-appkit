@@ -624,6 +624,231 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * Serves a [`WebBundle`] on `127.0.0.1` until it is stopped or dropped.
+ *
+ * iOS closes the listening sockets of a suspended app, so hosts stop the
+ * server when the app goes to the background and start it when it returns, as
+ * they do with the node. A start asks for the port the server had before, but
+ * another app may have taken it: load the URL and rebuild the WebView bridge
+ * for the origin that this start returned. What the page stored under the old
+ * origin is then out of its reach.
+ */
+public protocol BundleServerProtocol: AnyObject, Sendable {
+    
+    /**
+     * The URL of the bundle's `index.html`, or `None` when it is stopped.
+     */
+    func indexUrl()  -> String?
+    
+    /**
+     * The running server's origin, or `None` when it is stopped.
+     */
+    func origin()  -> String?
+    
+    /**
+     * Start serving and return the origin, `http://127.0.0.1:<port>`. A
+     * repeated call while it runs returns the same one.
+     */
+    func start() async throws  -> String
+    
+    /**
+     * Stop serving. Stopping a stopped server does nothing.
+     */
+    func stop() async throws 
+    
+}
+/**
+ * Serves a [`WebBundle`] on `127.0.0.1` until it is stopped or dropped.
+ *
+ * iOS closes the listening sockets of a suspended app, so hosts stop the
+ * server when the app goes to the background and start it when it returns, as
+ * they do with the node. A start asks for the port the server had before, but
+ * another app may have taken it: load the URL and rebuild the WebView bridge
+ * for the origin that this start returned. What the page stored under the old
+ * origin is then out of its reach.
+ */
+open class BundleServer: BundleServerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_freenet_mobile_fn_clone_bundleserver(self.handle, $0) }
+    }
+    /**
+     * `preferred_port` is used for the first start when it is free. Save the
+     * port and pass it on the next launch: the page's `localStorage` and
+     * IndexedDB belong to its origin, and the port is part of that.
+     */
+public convenience init(bundle: WebBundle, preferredPort: UInt16?) {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_constructor_bundleserver_new(
+        FfiConverterTypeWebBundle_lower(bundle),
+        FfiConverterOptionUInt16.lower(preferredPort),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_freenet_mobile_fn_free_bundleserver(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The URL of the bundle's `index.html`, or `None` when it is stopped.
+     */
+open func indexUrl() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_bundleserver_index_url(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The running server's origin, or `None` when it is stopped.
+     */
+open func origin() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_bundleserver_origin(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Start serving and return the origin, `http://127.0.0.1:<port>`. A
+     * repeated call while it runs returns the same one.
+     */
+open func start()async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_freenet_mobile_fn_method_bundleserver_start(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_freenet_mobile_rust_future_poll_rust_buffer,
+            completeFunc: ffi_freenet_mobile_rust_future_complete_rust_buffer,
+            freeFunc: ffi_freenet_mobile_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeMobileError_lift
+        )
+}
+    
+    /**
+     * Stop serving. Stopping a stopped server does nothing.
+     */
+open func stop()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_freenet_mobile_fn_method_bundleserver_stop(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_freenet_mobile_rust_future_poll_void,
+            completeFunc: ffi_freenet_mobile_rust_future_complete_void,
+            freeFunc: ffi_freenet_mobile_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeMobileError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBundleServer: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = BundleServer
+
+    public static func lift(_ handle: UInt64) throws -> BundleServer {
+        return BundleServer(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: BundleServer) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BundleServer {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: BundleServer, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBundleServer_lift(_ handle: UInt64) throws -> BundleServer {
+    return try FfiConverterTypeBundleServer.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBundleServer_lower(_ value: BundleServer) -> UInt64 {
+    return FfiConverterTypeBundleServer.lower(value)
+}
+
+
+
+
+
+
+/**
  * Receives a subscription's updates, in the order the node sent them.
  */
 public protocol ContractListener: AnyObject, Sendable {
@@ -871,6 +1096,11 @@ public func FfiConverterTypeContractListener_lower(_ value: ContractListener) ->
 public protocol MobileNodeProtocol: AnyObject, Sendable {
     
     /**
+     * Answer a permission prompt with the index of one of its labels.
+     */
+    func answerPrompt(id: String, choice: UInt32) async throws 
+    
+    /**
      * The node's open peer connections, asked of the node now.
      */
     func connectedPeers() async throws  -> UInt32
@@ -881,6 +1111,12 @@ public protocol MobileNodeProtocol: AnyObject, Sendable {
     func info()  -> NodeInfo?
     
     func setListener(listener: NodeEventListener?) 
+    
+    /**
+     * Receive permission prompts while the node runs, starting with those
+     * already open. Without a listener only the node's own pages show them.
+     */
+    func setPromptListener(listener: PermissionPromptListener?) 
     
     func settings()  -> NodeSettings
     
@@ -948,6 +1184,9 @@ open class MobileNode: MobileNodeProtocol, @unchecked Sendable {
     public func uniffiCloneHandle() -> UInt64 {
         return try! rustCall { uniffi_freenet_mobile_fn_clone_mobilenode(self.handle, $0) }
     }
+    /**
+     * A node that keeps the key to its secrets in a file in `data_dir`.
+     */
 public convenience init(settings: NodeSettings)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeMobileError_lift) {
@@ -969,7 +1208,41 @@ public convenience init(settings: NodeSettings)throws  {
     }
 
     
+    /**
+     * A node whose secrets key the app holds. An existing key file moves to
+     * `key_store` on the first start, and from then on the node only starts
+     * with it.
+     */
+public static func withKeyStore(settings: NodeSettings, keyStore: SecretKeyStore)throws  -> MobileNode  {
+    return try  FfiConverterTypeMobileNode_lift(try rustCallWithError(FfiConverterTypeMobileError_lift) {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_constructor_mobilenode_with_key_store(
+        FfiConverterTypeNodeSettings_lower(settings),
+        FfiConverterTypeSecretKeyStore_lower(keyStore),uniffiCallStatus
+    )
+})
+}
+    
 
+    
+    /**
+     * Answer a permission prompt with the index of one of its labels.
+     */
+open func answerPrompt(id: String, choice: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_freenet_mobile_fn_method_mobilenode_answer_prompt(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterUInt32.lower(choice)
+                )
+            },
+            pollFunc: ffi_freenet_mobile_rust_future_poll_void,
+            completeFunc: ffi_freenet_mobile_rust_future_complete_void,
+            freeFunc: ffi_freenet_mobile_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeMobileError_lift
+        )
+}
     
     /**
      * The node's open peer connections, asked of the node now.
@@ -1007,6 +1280,19 @@ open func setListener(listener: NodeEventListener?)  {try! rustCall() {
     uniffi_freenet_mobile_fn_method_mobilenode_set_listener(
             self.uniffiCloneHandle(),
         FfiConverterOptionTypeNodeEventListener.lower(listener),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Receive permission prompts while the node runs, starting with those
+     * already open. Without a listener only the node's own pages show them.
+     */
+open func setPromptListener(listener: PermissionPromptListener?)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_mobilenode_set_prompt_listener(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionTypePermissionPromptListener.lower(listener),uniffiCallStatus
     )
 }
 }
@@ -1591,6 +1877,544 @@ public func FfiConverterTypeNodeEventListener_lift(_ handle: UInt64) throws -> N
 #endif
 public func FfiConverterTypeNodeEventListener_lower(_ value: NodeEventListener) -> UInt64 {
     return FfiConverterTypeNodeEventListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Receives permission prompts on a runtime thread. Implementations hand them
+ * to the platform's own executor.
+ *
+ * Core keeps one set of prompts per process, so a listener receives every
+ * prompt in the process, whichever node raised it. Apps run one node.
+ *
+ * A page the node serves also shows prompts, including those of other apps.
+ * Decide from what is on screen, not from `web_app`: while such a page is
+ * visible leave the prompt to it, otherwise show it natively.
+ */
+public protocol PermissionPromptListener: AnyObject, Sendable {
+    
+    func onPrompt(prompt: PermissionPrompt) 
+    
+    /**
+     * The prompt was answered here or elsewhere, it expired, the node
+     * stopped, or another listener took over.
+     */
+    func onPromptClosed(id: String) 
+    
+}
+/**
+ * Receives permission prompts on a runtime thread. Implementations hand them
+ * to the platform's own executor.
+ *
+ * Core keeps one set of prompts per process, so a listener receives every
+ * prompt in the process, whichever node raised it. Apps run one node.
+ *
+ * A page the node serves also shows prompts, including those of other apps.
+ * Decide from what is on screen, not from `web_app`: while such a page is
+ * visible leave the prompt to it, otherwise show it natively.
+ */
+open class PermissionPromptListenerImpl: PermissionPromptListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_freenet_mobile_fn_clone_permissionpromptlistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_freenet_mobile_fn_free_permissionpromptlistener(handle, $0) }
+    }
+
+    
+
+    
+open func onPrompt(prompt: PermissionPrompt)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_permissionpromptlistener_on_prompt(
+            self.uniffiCloneHandle(),
+        FfiConverterTypePermissionPrompt_lower(prompt),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The prompt was answered here or elsewhere, it expired, the node
+     * stopped, or another listener took over.
+     */
+open func onPromptClosed(id: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_permissionpromptlistener_on_prompt_closed(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfacePermissionPromptListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfacePermissionPromptListener = UniffiVTableCallbackInterfacePermissionPromptListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypePermissionPromptListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface PermissionPromptListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypePermissionPromptListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface PermissionPromptListener: handle missing in uniffiClone")
+            }
+        },
+        onPrompt: { (
+            uniffiHandle: UInt64,
+            prompt: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypePermissionPromptListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPrompt(
+                     prompt: try FfiConverterTypePermissionPrompt_lift(prompt)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onPromptClosed: { (
+            uniffiHandle: UInt64,
+            id: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypePermissionPromptListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onPromptClosed(
+                     id: try FfiConverterString.lift(id)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfacePermissionPromptListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfacePermissionPromptListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitPermissionPromptListener() {
+    uniffi_freenet_mobile_fn_init_callback_vtable_permissionpromptlistener(UniffiCallbackInterfacePermissionPromptListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePermissionPromptListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<PermissionPromptListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = PermissionPromptListener
+
+    public static func lift(_ handle: UInt64) throws -> PermissionPromptListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return PermissionPromptListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: PermissionPromptListener) -> UInt64 {
+         if let rustImpl = value as? PermissionPromptListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PermissionPromptListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PermissionPromptListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionPromptListener_lift(_ handle: UInt64) throws -> PermissionPromptListener {
+    return try FfiConverterTypePermissionPromptListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionPromptListener_lower(_ value: PermissionPromptListener) -> UInt64 {
+    return FfiConverterTypePermissionPromptListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Keeps the node's secrets key for the app. Losing the key loses every
+ * delegate secret, so:
+ *
+ * - Use a separate store for every `data_dir`. `name` only tells apart the
+ * modes inside one.
+ * - Return `None` from `load` only when there is no key. A locked device or
+ * any other failure must be an error.
+ * - Return from `save` only once the key would survive a power loss: Core
+ * removes its own copy next. On Android that means `commit()`, not `apply()`.
+ * - Make the key readable while the device is locked, once it has been unlocked
+ * after a restart, if the node may start in the background.
+ *
+ * Calls arrive on a runtime thread and may block.
+ */
+public protocol SecretKeyStore: AnyObject, Sendable {
+    
+    func load(name: String) throws  -> Data?
+    
+    /**
+     * Store `key`. Must fail when there is already a key under `name`.
+     */
+    func save(name: String, key: Data) throws 
+    
+}
+/**
+ * Keeps the node's secrets key for the app. Losing the key loses every
+ * delegate secret, so:
+ *
+ * - Use a separate store for every `data_dir`. `name` only tells apart the
+ * modes inside one.
+ * - Return `None` from `load` only when there is no key. A locked device or
+ * any other failure must be an error.
+ * - Return from `save` only once the key would survive a power loss: Core
+ * removes its own copy next. On Android that means `commit()`, not `apply()`.
+ * - Make the key readable while the device is locked, once it has been unlocked
+ * after a restart, if the node may start in the background.
+ *
+ * Calls arrive on a runtime thread and may block.
+ */
+open class SecretKeyStoreImpl: SecretKeyStore, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_freenet_mobile_fn_clone_secretkeystore(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_freenet_mobile_fn_free_secretkeystore(handle, $0) }
+    }
+
+    
+
+    
+open func load(name: String)throws  -> Data?  {
+    return try  FfiConverterOptionData.lift(try rustCallWithError(FfiConverterTypeSecretKeyStoreError_lift) {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_secretkeystore_load(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(name),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Store `key`. Must fail when there is already a key under `name`.
+     */
+open func save(name: String, key: Data)throws   {try rustCallWithError(FfiConverterTypeSecretKeyStoreError_lift) {
+        uniffiCallStatus in
+    uniffi_freenet_mobile_fn_method_secretkeystore_save(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(name),
+        FfiConverterData.lower(key),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSecretKeyStore {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSecretKeyStore = UniffiVTableCallbackInterfaceSecretKeyStore(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeSecretKeyStore.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface SecretKeyStore: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeSecretKeyStore.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface SecretKeyStore: handle missing in uniffiClone")
+            }
+        },
+        load: { (
+            uniffiHandle: UInt64,
+            name: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> Data? in
+                guard let uniffiObj = try? FfiConverterTypeSecretKeyStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try uniffiObj.load(
+                     name: try FfiConverterString.lift(name)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionData.lower($0) }
+            uniffiTraitInterfaceCallWithError(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn,
+                lowerError: FfiConverterTypeSecretKeyStoreError_lower
+            )
+        },
+        save: { (
+            uniffiHandle: UInt64,
+            name: RustBuffer,
+            key: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeSecretKeyStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try uniffiObj.save(
+                     name: try FfiConverterString.lift(name),
+                     key: try FfiConverterData.lift(key)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCallWithError(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn,
+                lowerError: FfiConverterTypeSecretKeyStoreError_lower
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSecretKeyStore> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSecretKeyStore>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSecretKeyStore() {
+    uniffi_freenet_mobile_fn_init_callback_vtable_secretkeystore(UniffiCallbackInterfaceSecretKeyStore.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSecretKeyStore: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<SecretKeyStore>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = SecretKeyStore
+
+    public static func lift(_ handle: UInt64) throws -> SecretKeyStore {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return SecretKeyStoreImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: SecretKeyStore) -> UInt64 {
+         if let rustImpl = value as? SecretKeyStoreImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SecretKeyStore {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SecretKeyStore, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSecretKeyStore_lift(_ handle: UInt64) throws -> SecretKeyStore {
+    return try FfiConverterTypeSecretKeyStore.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSecretKeyStore_lower(_ value: SecretKeyStore) -> UInt64 {
+    return FfiConverterTypeSecretKeyStore.lower(value)
 }
 
 
@@ -3160,6 +3984,113 @@ public func FfiConverterTypeOpTiming_lower(_ value: OpTiming) -> RustBuffer {
 }
 
 
+/**
+ * A question for the user. It has no `Debug`, so the id cannot reach a log.
+ */
+public struct PermissionPrompt: Equatable, Hashable {
+    /**
+     * Answers the prompt, so treat it as a secret.
+     */
+    public var id: String
+    /**
+     * Whether the node wrote `message`. Otherwise a delegate did, and it can
+     * claim anything: say which one it was next to the text.
+     */
+    public var fromNode: Bool
+    public var message: String
+    /**
+     * The answers, one button each, in this order: at most 8 of up to 64
+     * characters. A delegate chooses how many there are and what they say.
+     */
+    public var labels: [String]
+    public var delegateKey: String
+    /**
+     * The contract id of the web app that made the request, when the page
+     * came from the node.
+     */
+    public var webApp: String?
+    public var remainingSecs: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Answers the prompt, so treat it as a secret.
+         */id: String, 
+        /**
+         * Whether the node wrote `message`. Otherwise a delegate did, and it can
+         * claim anything: say which one it was next to the text.
+         */fromNode: Bool, message: String, 
+        /**
+         * The answers, one button each, in this order: at most 8 of up to 64
+         * characters. A delegate chooses how many there are and what they say.
+         */labels: [String], delegateKey: String, 
+        /**
+         * The contract id of the web app that made the request, when the page
+         * came from the node.
+         */webApp: String?, remainingSecs: UInt32) {
+        self.id = id
+        self.fromNode = fromNode
+        self.message = message
+        self.labels = labels
+        self.delegateKey = delegateKey
+        self.webApp = webApp
+        self.remainingSecs = remainingSecs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PermissionPrompt: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePermissionPrompt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PermissionPrompt {
+        return
+            try PermissionPrompt(
+                id: FfiConverterString.read(from: &buf), 
+                fromNode: FfiConverterBool.read(from: &buf), 
+                message: FfiConverterString.read(from: &buf), 
+                labels: FfiConverterSequenceString.read(from: &buf), 
+                delegateKey: FfiConverterString.read(from: &buf), 
+                webApp: FfiConverterOptionString.read(from: &buf), 
+                remainingSecs: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PermissionPrompt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterBool.write(value.fromNode, into: &buf)
+        FfiConverterString.write(value.message, into: &buf)
+        FfiConverterSequenceString.write(value.labels, into: &buf)
+        FfiConverterString.write(value.delegateKey, into: &buf)
+        FfiConverterOptionString.write(value.webApp, into: &buf)
+        FfiConverterUInt32.write(value.remainingSecs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionPrompt_lift(_ buf: RustBuffer) throws -> PermissionPrompt {
+    return try FfiConverterTypePermissionPrompt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionPrompt_lower(_ value: PermissionPrompt) -> RustBuffer {
+    return FfiConverterTypePermissionPrompt.lower(value)
+}
+
+
 public struct ProcessMetrics: Equatable, Hashable {
     /**
      * Resident memory.
@@ -3711,6 +4642,14 @@ enum MobileError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case NotRunning
     case StartFailed(reason: String
     )
+    /**
+     * The key that opens the node's secrets could not be read or stored.
+     * No existing key was removed or replaced. Retry if the device was locked;
+     * `reason` says when the cause is something else. If the key is gone for
+     * good, only a new data directory lets the node start.
+     */
+    case SecretsKey(reason: String
+    )
     case NoGateways(reason: String
     )
     case Timeout(what: String
@@ -3724,6 +4663,8 @@ enum MobileError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     )
     case BackendUnavailable(backend: String
     )
+    case PromptClosed
+    case InvalidPromptChoice
     case Internal(reason: String
     )
 
@@ -3765,23 +4706,28 @@ public struct FfiConverterTypeMobileError: FfiConverterRustBuffer {
         case 4: return .StartFailed(
             reason: try FfiConverterString.read(from: &buf)
             )
-        case 5: return .NoGateways(
+        case 5: return .SecretsKey(
             reason: try FfiConverterString.read(from: &buf)
             )
-        case 6: return .Timeout(
+        case 6: return .NoGateways(
+            reason: try FfiConverterString.read(from: &buf)
+            )
+        case 7: return .Timeout(
             what: try FfiConverterString.read(from: &buf)
             )
-        case 7: return .Client(
+        case 8: return .Client(
             kind: try FfiConverterTypeClientErrorKind.read(from: &buf), 
             detail: try FfiConverterString.read(from: &buf)
             )
-        case 8: return .Bundle(
+        case 9: return .Bundle(
             reason: try FfiConverterString.read(from: &buf)
             )
-        case 9: return .BackendUnavailable(
+        case 10: return .BackendUnavailable(
             backend: try FfiConverterString.read(from: &buf)
             )
-        case 10: return .Internal(
+        case 11: return .PromptClosed
+        case 12: return .InvalidPromptChoice
+        case 13: return .Internal(
             reason: try FfiConverterString.read(from: &buf)
             )
 
@@ -3815,34 +4761,47 @@ public struct FfiConverterTypeMobileError: FfiConverterRustBuffer {
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .NoGateways(reason):
+        case let .SecretsKey(reason):
             writeInt(&buf, Int32(5))
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .Timeout(what):
+        case let .NoGateways(reason):
             writeInt(&buf, Int32(6))
+            FfiConverterString.write(reason, into: &buf)
+            
+        
+        case let .Timeout(what):
+            writeInt(&buf, Int32(7))
             FfiConverterString.write(what, into: &buf)
             
         
         case let .Client(kind,detail):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterTypeClientErrorKind.write(kind, into: &buf)
             FfiConverterString.write(detail, into: &buf)
             
         
         case let .Bundle(reason):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(reason, into: &buf)
             
         
         case let .BackendUnavailable(backend):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(backend, into: &buf)
             
         
+        case .PromptClosed:
+            writeInt(&buf, Int32(11))
+        
+        
+        case .InvalidPromptChoice:
+            writeInt(&buf, Int32(12))
+        
+        
         case let .Internal(reason):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(13))
             FfiConverterString.write(reason, into: &buf)
             
         }
@@ -4114,6 +5073,85 @@ public func FfiConverterTypeNodeState_lower(_ value: NodeState) -> RustBuffer {
     return FfiConverterTypeNodeState.lower(value)
 }
 
+
+
+/**
+ * Why the app's key store could not do what was asked. `reason` is logged,
+ * so it must never contain key bytes.
+ */
+public 
+enum SecretKeyStoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Failed(reason: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension SecretKeyStoreError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSecretKeyStoreError: FfiConverterRustBuffer {
+    typealias SwiftType = SecretKeyStoreError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SecretKeyStoreError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Failed(
+            reason: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SecretKeyStoreError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Failed(reason):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSecretKeyStoreError_lift(_ buf: RustBuffer) throws -> SecretKeyStoreError {
+    return try FfiConverterTypeSecretKeyStoreError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSecretKeyStoreError_lower(_ value: SecretKeyStoreError) -> RustBuffer {
+    return FfiConverterTypeSecretKeyStoreError.lower(value)
+}
 
 
 
@@ -4427,6 +5465,30 @@ fileprivate struct FfiConverterOptionTypeNodeEventListener: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeNodeEventListener.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePermissionPromptListener: FfiConverterRustBuffer {
+    typealias SwiftType = PermissionPromptListener?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePermissionPromptListener.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePermissionPromptListener.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5095,6 +6157,18 @@ private let initializationResult: InitializationResult = {
     if (uniffi_freenet_mobile_checksum_method_webbundle_resolve() != 4752) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_freenet_mobile_checksum_method_bundleserver_index_url() != 20112) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_bundleserver_origin() != 16167) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_bundleserver_start() != 42920) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_bundleserver_stop() != 52395) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_freenet_mobile_checksum_method_contractlistener_on_update() != 7522) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5119,6 +6193,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_freenet_mobile_checksum_method_nodeclient_ws_port() != 10259) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_freenet_mobile_checksum_method_secretkeystore_load() != 59687) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_secretkeystore_save() != 22710) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_mobilenode_answer_prompt() != 25443) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_freenet_mobile_checksum_method_mobilenode_connected_peers() != 3359) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5126,6 +6209,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_freenet_mobile_checksum_method_mobilenode_set_listener() != 45045) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_mobilenode_set_prompt_listener() != 19384) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_freenet_mobile_checksum_method_mobilenode_settings() != 50461) {
@@ -5149,18 +6235,32 @@ private let initializationResult: InitializationResult = {
     if (uniffi_freenet_mobile_checksum_method_nodeeventlistener_on_event() != 8799) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_freenet_mobile_checksum_method_permissionpromptlistener_on_prompt() != 19636) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_method_permissionpromptlistener_on_prompt_closed() != 46290) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_freenet_mobile_checksum_constructor_webbridge_new() != 7961) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_freenet_mobile_checksum_constructor_webbundle_open() != 14174) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_freenet_mobile_checksum_constructor_mobilenode_new() != 48320) {
+    if (uniffi_freenet_mobile_checksum_constructor_bundleserver_new() != 24442) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_constructor_mobilenode_new() != 46322) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_freenet_mobile_checksum_constructor_mobilenode_with_key_store() != 33901) {
         return InitializationResult.apiChecksumMismatch
     }
 
     uniffiCallbackInitContractListener()
     uniffiCallbackInitNodeEventListener()
+    uniffiCallbackInitPermissionPromptListener()
+    uniffiCallbackInitSecretKeyStore()
     return InitializationResult.ok
 }()
 

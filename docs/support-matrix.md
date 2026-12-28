@@ -10,7 +10,7 @@ Runs cover a real iPhone 13 mini (iOS 27.0), the iOS Simulator and the Android e
 | --- | --- | --- | --- |
 | River WebView | River's web UI in WKWebView or android.webkit.WebView, served by the embedded node from River's website container at `http://127.0.0.1:<port>/v1/contract/web/<id>/`. River opens its own WebSocket through Core's shell page | Runs on the iPhone 13 mini (offline and public network) and the Simulator (also the test gateway) | Runs on the emulator: offline, test gateway and public network |
 | Atlas WebView | Atlas main's web UI, served the same way | Runs on the iPhone and the Simulator | Runs on the emulator |
-| Host-served bundle | The app's own files, checked against a per-file SHA-256 manifest, served under a custom scheme (iOS) or an intercepted `http://appkit.bundle/` origin (Android). JSON bridge to the host; the page opens its own WebSocket to the node | 5/5 checks | 5/5 checks |
+| Host-served bundle | The app's own files, checked against a per-file SHA-256 manifest, served by `BundleServer` at `http://127.0.0.1:<port>`, an origin the node accepts. JSON bridge to the host; the page opens its own WebSocket to the node | 6/6 checks | 6/6 checks |
 | Custom Swift/Kotlin | `NodeClient` through UniFFI: put, get, update, subscribe | 10/10 checks against desktop | 10/10 checks against desktop |
 
 ## Targets and Wasm backends
@@ -92,12 +92,14 @@ River's and Atlas's web clients use freenet-stdlib 0.8.5, and Core 0.2.139 build
 
 | Platform | Adapter | Why |
 | --- | --- | --- |
-| iOS | `WKURLSchemeHandler` (`freenet-bundle://`) | Serves only manifest-listed, verified bundle files |
+| iOS and Android | `BundleServer`, stopped in the background and started again in the foreground | Serves only manifest-listed, verified bundle files. The node refuses pages from a custom scheme or an intercepted host. The port can change, so load the origin each start returns. Save the port and pass it on the next launch: the page's `localStorage` belongs to its origin, port included |
+| iOS and Android | `PermissionPromptListener` | Shows the node's permission questions when none of its own pages is on screen. Unanswered questions are refused after a minute |
+| iOS | `KeychainKeyStore` | Keeps the key to the node's secrets in the Keychain, on this device only |
+| Android | `KeystoreKeyStore` | Keeps the key to the node's secrets encrypted by the Android Keystore |
 | iOS | `WKScriptMessageHandler` named `freenetHost` | Carries bridge text; `crates/mobile` answers every message |
 | iOS and Android | A `Notification` shim in the node's shell page | Neither WebView has the Notifications API. The shim hands alerts to the host, which shows them only in the foreground |
 | Android | `WebViewCompat.addWebMessageListener` and `addDocumentStartJavaScript` (androidx.webkit) | Origin-checked bridge; needs a WebView with `WEB_MESSAGE_LISTENER` and `DOCUMENT_START_SCRIPT` |
-| Android | `shouldInterceptRequest` for `http://appkit.bundle/` | Serves the verified bundle |
-| Android | Network security config allowing cleartext to `127.0.0.1`, `localhost` and `appkit.bundle` | The node serves plain HTTP on loopback |
+| Android | Network security config allowing cleartext to `127.0.0.1` and `localhost` | The node and the bundle server use plain HTTP on loopback |
 
 ## Unsupported operations and limits
 

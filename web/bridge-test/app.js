@@ -5,6 +5,7 @@
 //  4. The page's own WebSocket to the node: the connected-peers query in the
 //     native encoding, whose request bytes the protocol fixtures pin.
 //  5. A file outside the manifest is not served.
+//  6. The page has a loopback origin, the only kind the node trusts.
 (function () {
   'use strict';
 
@@ -101,13 +102,18 @@
       check('typed error', e.code === 'unknown_command', 'code ' + e.code);
     }
 
+    check('loopback origin', /^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin), location.origin);
+
     if (hello.node && hello.node.wsUrl) {
       try {
         var reply = await openSocket(hello.node.wsUrl);
-        // A bincode Result: 4 bytes of variant index, 0 for Ok.
-        var ok = reply.bytes.length >= 4 && reply.bytes[0] === 0 && reply.bytes[1] === 0;
+        // bincode of Ok(HostResponse::QueryResponse(ConnectedPeers { .. })):
+        // the u32 variant indexes 0, 2 and 0, then the u64 peer count.
+        var view = new DataView(reply.bytes.buffer);
+        var ok = reply.bytes.length >= 20 && view.getUint32(0, true) === 0 &&
+          view.getUint32(4, true) === 2 && view.getUint32(8, true) === 0;
         report.peersReplyBytes = reply.bytes.length;
-        check('node websocket', ok, reply.bytes.length + ' byte reply to the connected-peers query', reply.ms);
+        check('node websocket', ok, ok ? view.getUint32(12, true) + ' connected peers' : 'unexpected ' + reply.bytes.length + ' byte reply', reply.ms);
       } catch (e) {
         check('node websocket', false, e.message);
       }
@@ -119,7 +125,7 @@
       var res = await fetch('secret.txt');
       check('manifest only', res.status === 404, 'unlisted file answered ' + res.status);
     } catch (e) {
-      check('manifest only', true, 'unlisted file refused: ' + e.message);
+      check('manifest only', false, 'the server did not answer: ' + e.message);
     }
     sendReport();
   }

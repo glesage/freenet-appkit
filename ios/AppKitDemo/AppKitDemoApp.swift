@@ -1,3 +1,4 @@
+import FreenetAppKit
 import SwiftUI
 
 @main
@@ -69,6 +70,58 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: host.alert?.id)
+        .sheet(isPresented: .constant(host.promptToShow != nil)) {
+            if let prompt = host.promptToShow {
+                PermissionPromptView(prompt: prompt) { await host.answer(prompt, choice: $0) }
+                    .id(prompt.id)
+                    .interactiveDismissDisabled()
+            }
+        }
+    }
+}
+
+/// A permission question with one button per answer. The one who asked chose
+/// the text, so who asked is shown apart from it.
+struct PermissionPromptView: View {
+    let prompt: PermissionPrompt
+    /// Sends an answer and says whether it was accepted.
+    let answer: (Int) async -> Bool
+    /// Off at first, so a second tap meant for the previous question does not
+    /// answer this one, and while an answer is on its way.
+    @State private var enabled = false
+
+    private var asker: String {
+        if prompt.fromNode { return "Freenet asks:" }
+        return "Delegate \(prompt.delegateKey.prefix(12)) asks:"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(asker).font(.headline)
+                if let app = prompt.webApp {
+                    Text("For web app \(app.prefix(12))").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(verbatim: prompt.message)
+                ForEach(Array(prompt.labels.enumerated()), id: \.offset) { index, label in
+                    Button {
+                        enabled = false
+                        Task { enabled = !(await answer(index)) }
+                    } label: {
+                        Text(verbatim: label).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(!enabled)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            enabled = true
+        }
     }
 }
 

@@ -23,13 +23,12 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.freenet.appkit.WebBridgeHost
-import org.freenet.appkit.WebBundleServer
 import org.freenet.appkit.originOf
 import org.freenet.mobile.WebBridge
-import org.freenet.mobile.WebBundle
 import org.json.JSONObject
 
 /** The live web view of each web app, for the harness. */
@@ -147,9 +146,10 @@ object AlertShim {
 
 /**
  * A spinner and a line of text over the whole page, or the error and a retry
- * button once loading failed.
+ * button once loading failed. [onChange] runs when it covers or uncovers the
+ * page.
  */
-class LoadingView(context: Context) {
+class LoadingView(context: Context, private val onChange: () -> Unit = {}) {
     private val spinner = ProgressBar(context).apply { isIndeterminate = true }
     private val text = TextView(context).apply {
         gravity = Gravity.CENTER
@@ -173,8 +173,7 @@ class LoadingView(context: Context) {
         spinner.visibility = View.VISIBLE
         retry.visibility = View.GONE
         text.text = message
-        view.visibility = View.VISIBLE
-        view.bringToFront()
+        cover()
     }
 
     fun failed(message: String, onRetry: (() -> Unit)?) {
@@ -182,12 +181,18 @@ class LoadingView(context: Context) {
         text.text = message
         retry.visibility = if (onRetry == null) View.GONE else View.VISIBLE
         retry.setOnClickListener { onRetry?.invoke() }
+        cover()
+    }
+
+    private fun cover() {
         view.visibility = View.VISIBLE
         view.bringToFront()
+        onChange()
     }
 
     fun hide() {
         view.visibility = View.GONE
+        onChange()
     }
 
     private fun backgroundColor(context: Context): Int {
@@ -206,9 +211,12 @@ class LoadingView(context: Context) {
 class WebAppPage(private val context: Context, val app: DemoWebApp) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val view = FrameLayout(context)
-    private val loading = LoadingView(context)
+    private val loading = LoadingView(context) { NodeHost.screen?.promptsChanged() }
     private var webView: WebView? = null
     private var loadedGeneration = -1
+    private var preparing: Job? = null
+    /** Whether the node's page is on screen, not still loading or failed. */
+    val isShown get() = webView != null && loading.view.visibility == View.GONE
     /** Set from the WebView's network thread when the app frame is requested. */
     @Volatile private var appFrameSeen = false
     private var shown = false
@@ -221,14 +229,13 @@ class WebAppPage(private val context: Context, val app: DemoWebApp) {
 
     /** Prepare and load the app for the current node session. */
     fun show() {
-        if (loadedGeneration == NodeHost.sessionGeneration && webView != null) return
-        loadedGeneration = NodeHost.sessionGeneration
-        scope.launch { prepare() }
+        if (loadedGeneration == NodeHost.sessionGeneration && (webView != null || preparing?.isActive == true)) return
+        retry()
     }
 
     private fun retry() {
         loadedGeneration = NodeHost.sessionGeneration
-        scope.launch { prepare() }
+        preparing = scope.launch { prepare() }
     }
 
     private suspend fun prepare() {
@@ -458,39 +465,40 @@ class BridgePage(private val context: Context) {
                 loading.failed("The node did not start.\n${NodeHost.lastError}", null)
                 return@launch
             }
-            load(autorun)
-            loading.hide()
+            try {
+                load(NodeHost.serveBundle(context), autorun)
+                loading.hide()
+            } catch (e: Exception) {
+                loading.failed("The bundle page is not available.\n${e.message}", null)
+            }
         }
     }
 
-    private fun load(autorun: Boolean) {
+    private fun load(page: BundlePage, autorun: Boolean) {
         close()
         latestReport = null
-        val bundle = WebBundle.open(AppResources.bridgeTestBundle(context).absolutePath)
-        val server = WebBundleServer(bundle)
-        val bridge = WebBridge(NodeHost.node, bundle)
+        val bridge = WebBridge(NodeHost.node, page.bundle)
         val web = WebView(context)
         web.settings.javaScriptEnabled = true
         WebView.setWebContentsDebuggingEnabled(true)
         val host = WebBridgeHost(bridge)
-        host.install(web, WebBundleServer.ORIGIN)
+        host.install(web, page.origin)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(web, "appkitHarness", setOf(WebBundleServer.ORIGIN)) { _, message, _, _, _ ->
+            WebViewCompat.addWebMessageListener(web, "appkitHarness", setOf(page.origin)) { _, message, _, _, _ ->
                 message.data?.let { latestReport = JSONObject(it) }
             }
         }
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = server.intercept(request)
-        }
+        // The default client keeps links in this view.
+        web.webViewClient = WebViewClient()
         sinks += NodeHost.addEventSink { event -> host.deliver(bridge.eventFor(event)) }
         sinks += NodeHost.addLifecycleSink { phase -> host.deliver(bridge.lifecycleEvent(phase)) }
         view.addView(web, 0, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         webView = web
         bridgeHost = host
-        web.loadUrl(server.indexUrl + if (autorun) "?autorun=1" else "")
+        web.loadUrl("${page.origin}/index.html" + if (autorun) "?autorun=1" else "")
     }
 
-    private fun close() {
+    fun close() {
         sinks.forEach(NodeHost::removeSink)
         sinks.clear()
         bridgeHost?.close()

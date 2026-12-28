@@ -25,8 +25,8 @@ flowchart LR
 
 | Path | Contents |
 | --- | --- |
-| `Package.swift`, `Sources/FreenetAppKit/` | Swift package: the generated bindings, directory helpers, the bundle scheme handler and the WebView bridge host |
-| `android/appkit/` | Kotlin library: the generated bindings, the native libraries for each ABI, the bundle server and bridge host |
+| `Package.swift`, `Sources/FreenetAppKit/` | Swift package: the generated bindings, directory helpers, the Keychain key store and the WebView bridge host |
+| `android/appkit/` | Kotlin library: the generated bindings, the native libraries for each ABI, the Keystore key store and the bridge host |
 | `ios/` | iOS demo app (SwiftUI) |
 | `android/demo/` | Android demo app |
 | `web/bridge-test/` | The host-served test page for the JSON bridge and the SHA-256 manifest |
@@ -59,7 +59,7 @@ Three network profiles. The apps start on Public until you pick another one on t
 
 ## Build and run
 
-The default build uses Core **0.2.161** from the mobile fork at `98451fe2`, which includes the upstream release and the UniFFI crate. River's published web UI is **30000424**. The room contract comes from River at `7524e092`. The Git revisions are in `scripts/fetch-sources.sh` and the signed website container hashes are in `fixtures/webapps.json`.
+The default build uses Core **1.0.0** from the mobile fork at `8b064c24`, which carries the UniFFI crate. River's published web UI is **30000424**. The room contract comes from River at `7524e092`. The Git revisions are in `scripts/fetch-sources.sh` and the signed website container hashes are in `fixtures/webapps.json`.
 
 ### iOS simulator
 
@@ -119,6 +119,12 @@ build/deps/freenet-core/target/release/examples/isolated_gateway --dir harness/.
 ```
 
 The emulator reaches the Mac at `10.0.2.2`; a phone on the same Wi-Fi needs `--bind <Mac LAN address>`.
+
+## Node data and its key
+
+`NodeDirectories` keeps the node's files out of backups, because they hold the node's identity and two phones must not run as one node. A new phone starts a new node: export anything kept only in the node, such as a River identity, before moving.
+
+`NodeDirectories.keyStore` keeps the key to the node's stored secrets in the iOS Keychain, or encrypted by the Android Keystore. Pass it to `MobileNode.withKeyStore`. A key file from an earlier version moves there on the first start. If the key cannot be read, the node does not start and `start` fails with `MobileError.SecretsKey`; it never makes a new key over existing secrets.
 
 ## Scenarios
 
