@@ -59,7 +59,7 @@ Three network profiles. The apps start on Public until you pick another one on t
 
 ## Build and run
 
-The default build uses Core **1.0.0** from the mobile fork at `8b064c24`, which carries the UniFFI crate. River's published web UI is **30000424**. The room contract comes from River at `7524e092`. The Git revisions are in `scripts/fetch-sources.sh` and the signed website container hashes are in `fixtures/webapps.json`.
+The default build uses Core **1.0.0** from the mobile fork at `8b064c24`, which carries the UniFFI crate. River's published web UI is **30000456** and Atlas's is **12**. The room contract comes from River at `f5235006` and the index contract from Atlas at `0b53464c`. The Git revisions are in `scripts/fetch-sources.sh` and the signed website container hashes are in `fixtures/webapps.json`.
 
 ### iOS simulator
 
