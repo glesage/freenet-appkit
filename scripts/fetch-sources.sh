@@ -15,7 +15,7 @@ checkout() {
   echo "$repo at $revision"
 }
 
-# The fork carries crates/mobile. This is its branch appkit/mobile-hardening.
-checkout glesage/freenet-core 5afb4cac6a78989d5713243e4d59bb2bcbd85660
+# The fork carries crates/mobile. This is a commit on its main branch.
+checkout glesage/freenet-core 8b064c2474ae923fbd7bfb43d100b81592ca46d3
 checkout freenet/river 7524e092e62a02162fe7673327e15f427fe8a044
 checkout freenet/atlas ca320184342c0c11affb5a211c135e69941ceab5
