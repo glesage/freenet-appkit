@@ -110,6 +110,9 @@ struct WebAppScreen: View {
                 LoadingView(text: model.phase, failed: false, retry: nil)
             }
         }
+        .onChange(of: model.url != nil && model.page == .shown) { shown in
+            if shown { host.nodePages.insert(app.tab) } else { host.nodePages.remove(app.tab) }
+        }
         .task(id: host.sessionGeneration) {
             await model.prepare(app: app, host: host)
         }

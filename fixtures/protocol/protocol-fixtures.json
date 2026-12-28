@@ -1,8 +1,8 @@
 {
   "format": 1,
   "generated_on": "aarch64-apple-darwin",
-  "core_revision": "98451fe2b6a2554cf252ff91b2d3ab1e7700f6b8+dirty",
-  "stdlib_version": "0.12.1",
+  "core_revision": "5afb4cac6a78989d5713243e4d59bb2bcbd85660",
+  "stdlib_version": "0.12.4",
   "values": {
     "key.code_hash": "DBiNj1xXdefNvh8poJSP4GMPqesDF7sECcCiwZDyhoe6",
     "key.instance_id": "L6XoNSaQyAjgsEbFcUEps3YB3cMh6m1XHfvgtFixk52",

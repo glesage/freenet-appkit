@@ -7,25 +7,30 @@ import WebKit
 /// own WebSocket.
 struct BridgeTestScreen: View {
     @EnvironmentObject var host: NodeHost
-    @State private var ready = false
+    @State private var page: BundlePage?
     @State private var error: String?
 
     var body: some View {
         Group {
             if let error {
                 Text(error).foregroundStyle(.red).padding()
-            } else if ready {
-                BridgeWebView(generation: host.sessionGeneration)
+            } else if let page {
+                BridgeWebView(page: page).id(page.id)
             } else {
                 ProgressView("Starting the node")
             }
         }
         .task(id: host.sessionGeneration) {
-            ready = false
-            if await host.start() != nil {
-                ready = true
-            } else {
+            page = nil
+            error = nil
+            guard await host.start() != nil else {
                 error = host.lastError ?? "The node did not start"
+                return
+            }
+            do {
+                page = try await host.serveBundle()
+            } catch {
+                self.error = "The bundle page is not available: \(error)"
             }
         }
     }
@@ -38,22 +43,19 @@ final class BridgeReports: ObservableObject {
     @Published var latest: [String: Any]?
 }
 
+/// Shows one served page. A new node session gets a new web view, because the
+/// page's origin can have changed.
 struct BridgeWebView: UIViewRepresentable {
-    let generation: Int
+    let page: BundlePage
     @EnvironmentObject var host: NodeHost
 
     func makeCoordinator() -> Coordinator { Coordinator(host: host) }
 
     func makeUIView(context: Context) -> WKWebView {
-        context.coordinator.makeWebView()
+        context.coordinator.makeWebView(page: page)
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        if context.coordinator.generation != generation {
-            context.coordinator.generation = generation
-            context.coordinator.reload(webView)
-        }
-    }
+    func updateUIView(_ webView: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.detach()
@@ -63,33 +65,18 @@ struct BridgeWebView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let host: NodeHost
-        var generation = -1
         private var bridgeHost: WebBridgeHost?
-        private var schemeHandler: WebBundleSchemeHandler?
         private var sinks: [UUID] = []
 
         init(host: NodeHost) { self.host = host }
 
-        func makeWebView() -> WKWebView {
+        func makeWebView(page: BundlePage) -> WKWebView {
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
-            var bundle: WebBundle?
-            do {
-                bundle = try WebBundle.open(dir: AppResources.bridgeTestBundle.path)
-            } catch {
-                NSLog("AppKitDemo: bridge test bundle rejected: \(error)")
-            }
-            let bridge = WebBridge(node: host.node, bundle: bundle)
-            let bridgeHost = WebBridgeHost(bridge: bridge)
+            let bridge = WebBridge(node: host.node, bundle: page.bundle)
+            let bridgeHost = WebBridgeHost(bridge: bridge, origin: page.origin)
             bridgeHost.install(on: config)
             config.userContentController.add(self, name: "appkitHarness")
-            var indexURL = URL(string: "about:blank")!
-            if let bundle {
-                let handler = WebBundleSchemeHandler(bundle: bundle)
-                config.setURLSchemeHandler(handler, forURLScheme: WebBundleSchemeHandler.scheme)
-                schemeHandler = handler
-                indexURL = handler.indexURL
-            }
             let webView = WKWebView(frame: .zero, configuration: config)
             if #available(iOS 16.4, *) { webView.isInspectable = true }
             bridgeHost.webView = webView
@@ -103,13 +90,9 @@ struct BridgeWebView: UIViewRepresentable {
                 bridgeHost.deliver(bridgeHost.bridge.lifecycleEvent(phase: phase))
             })
             let autorun = UserDefaults.standard.string(forKey: "appkit.scenario") == "bridge"
-            let url = autorun ? URL(string: indexURL.absoluteString + "?autorun=1")! : indexURL
+            let url = URL(string: "\(page.origin)/index.html" + (autorun ? "?autorun=1" : ""))!
             webView.load(URLRequest(url: url))
             return webView
-        }
-
-        func reload(_ webView: WKWebView) {
-            webView.reload()
         }
 
         func detach() {
@@ -120,7 +103,8 @@ struct BridgeWebView: UIViewRepresentable {
         func userContentController(
             _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
         ) {
-            if let report = message.body as? [String: Any] {
+            if let origin = bridgeHost?.origin, WebBridgeHost.isMainFrame(message, of: origin),
+               let report = message.body as? [String: Any] {
                 BridgeReports.shared.latest = report
             }
         }

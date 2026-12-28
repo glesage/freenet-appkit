@@ -1,6 +1,7 @@
 package org.freenet.appkit.demo
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
@@ -11,9 +12,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.freenet.appkit.NodeDirectories
+import org.freenet.mobile.BundleServer
 import org.freenet.mobile.GatewayOverride
 import org.freenet.mobile.LifecyclePhase
+import org.freenet.mobile.MobileException
 import org.freenet.mobile.MobileNode
 import org.freenet.mobile.NodeEvent
 import org.freenet.mobile.NodeEventListener
@@ -21,7 +26,10 @@ import org.freenet.mobile.NodeInfo
 import org.freenet.mobile.NodeMode
 import org.freenet.mobile.NodeSettings
 import org.freenet.mobile.NodeStatus
+import org.freenet.mobile.PermissionPrompt
+import org.freenet.mobile.PermissionPromptListener
 import org.freenet.mobile.WasmBackendChoice
+import org.freenet.mobile.WebBundle
 import org.freenet.mobile.connectClient
 
 const val TAG = "AppKitDemo"
@@ -58,6 +66,15 @@ enum class AlertGrant(val key: String) {
     }
 }
 
+/** The activity on screen, told when what it shows may have changed. */
+interface HostScreen {
+    fun nodeChanged()
+    fun promptsChanged()
+}
+
+/** The app's own page while its server runs. */
+data class BundlePage(val bundle: WebBundle, val origin: String)
+
 /**
  * Owns the embedded node for the whole app and runs it only while the app is
  * in the foreground.
@@ -83,9 +100,22 @@ object NodeHost {
 
     private val eventSinks = mutableMapOf<String, (NodeEvent) -> Unit>()
     private val lifecycleSinks = mutableMapOf<String, (LifecyclePhase) -> Unit>()
-    private val stateListeners = mutableListOf<() -> Unit>()
+    var screen: HostScreen? = null
     private val preloaded = mutableSetOf<String>()
     var alertPresenter: ((InAppAlert) -> Unit)? = null
+    private var bundleServer: Pair<WebBundle, BundleServer>? = null
+
+    /** Permission questions from the node, oldest first. */
+    val permissionPrompts = mutableListOf<PermissionPrompt>()
+
+    /**
+     * Runs starts and stops one at a time, in the order they were asked for. A
+     * quick return to the app must not start the node while it still stops.
+     */
+    private val lifecycle = Mutex()
+    private var hasStarted = false
+    /** Activities between `onStart` and `onStop`: two while one replaces another. */
+    private var visibleScreens = 0
 
     fun init(context: Context) {
         if (::directories.isInitialized) return
@@ -132,18 +162,28 @@ object NodeHost {
         }
     }
 
-    fun onChange(listener: () -> Unit) {
-        stateListeners.add(listener)
+    private fun changed() {
+        screen?.nodeChanged()
     }
-
-    private fun changed() = stateListeners.forEach { it() }
 
     private fun currentNode(): MobileNode {
         node?.let { return it }
-        val created = MobileNode(settings(profile))
+        val created = MobileNode.withKeyStore(settings(profile), directories.keyStore)
         created.setListener(object : NodeEventListener {
             override fun onEvent(event: NodeEvent) {
                 scope.launch { handle(event) }
+            }
+        })
+        created.setPromptListener(object : PermissionPromptListener {
+            override fun onPrompt(prompt: PermissionPrompt) {
+                scope.launch {
+                    permissionPrompts.add(prompt)
+                    screen?.promptsChanged()
+                }
+            }
+
+            override fun onPromptClosed(id: String) {
+                scope.launch { promptClosed(id) }
             }
         })
         node = created
@@ -151,9 +191,15 @@ object NodeHost {
     }
 
     /** Start the node for the current profile. Repeated calls return the running node. */
-    suspend fun start(): NodeInfo? = try {
+    suspend fun start(): NodeInfo? = lifecycle.withLock { startNow() }
+
+    suspend fun stop() = lifecycle.withLock { stopNow() }
+
+    private suspend fun startNow(): NodeInfo? = try {
         val node = currentNode()
         val started = node.start()
+        if (hasStarted && started.session != info?.session) sessionGeneration += 1
+        hasStarted = true
         info = started
         status = node.status()
         lastError = null
@@ -168,7 +214,12 @@ object NodeHost {
         null
     }
 
-    suspend fun stop() {
+    private suspend fun stopNow() {
+        try {
+            bundleServer?.second?.stop()
+        } catch (e: Exception) {
+            log("the bundle server did not stop: ${e.message}")
+        }
         val node = node ?: return
         try {
             node.stop()
@@ -182,37 +233,74 @@ object NodeHost {
     }
 
     /** Switch profile: stop the node, then start one with the new settings. */
-    suspend fun apply(newProfile: NetworkProfile) {
-        stop()
+    suspend fun apply(newProfile: NetworkProfile) = lifecycle.withLock {
+        stopNow()
         node?.setListener(null)
+        node?.setPromptListener(null)
         node?.destroy()
         node = null
         preloaded.clear()
         profile = newProfile
-        start()
-        sessionGeneration += 1
-        changed()
+        startNow()
+        Unit
     }
 
-    /** The app moved to the background: tell pages, then stop the node. */
-    fun onBackground() {
+    /**
+     * An activity left the screen. With none left the app is in the background:
+     * tell pages, then stop the node unless [keepRunning].
+     */
+    fun onBackground(keepRunning: Boolean) {
+        visibleScreens -= 1
+        if (visibleScreens > 0 || keepRunning) return
         log("backgrounding")
         lifecycleSinks.values.forEach { it(LifecyclePhase.BACKGROUNDING) }
         scope.launch { stop() }
     }
 
-    /** The app is in the foreground again: start a fresh session. */
+    /** An activity is on screen: start a fresh session unless the node runs. */
     fun onForeground() {
+        visibleScreens += 1
         scope.launch {
-            val wasRunning = info != null
+            val before = sessionGeneration
             start()
-            if (!wasRunning) {
-                sessionGeneration += 1
+            if (sessionGeneration != before) {
                 lifecycleSinks.values.forEach { it(LifecyclePhase.RESUMED) }
                 log("resumed with a fresh session")
                 changed()
             }
         }
+    }
+
+    private fun promptClosed(id: String) {
+        permissionPrompts.removeAll { it.id == id }
+        screen?.promptsChanged()
+    }
+
+    /**
+     * Send an answer and say whether the node took it. The question goes away
+     * when the node reports it closed, so a failed answer can be repeated.
+     */
+    suspend fun answer(prompt: PermissionPrompt, choice: Int): Boolean = try {
+        node?.answerPrompt(prompt.id, choice.toUInt())
+        true
+    } catch (e: Exception) {
+        log("a permission answer was not accepted: ${e.message}")
+        false
+    }
+
+    /** Serve the app's own page. It can have a new origin after every stop. */
+    suspend fun serveBundle(context: Context): BundlePage = lifecycle.withLock {
+        // A page that was still loading when the app left the foreground.
+        if (info == null) throw MobileException.NotRunning()
+        val (bundle, server) = bundleServer ?: run {
+            val opened = WebBundle.open(AppResources.bridgeTestBundle(context).absolutePath)
+            // The page's storage belongs to its origin, port included.
+            val last = prefs.getInt("lastBundlePort", 0)
+            (opened to BundleServer(opened, if (last == 0) null else last.toUShort())).also { bundleServer = it }
+        }
+        val origin = server.start()
+        prefs.edit().putInt("lastBundlePort", Uri.parse(origin).port).apply()
+        BundlePage(bundle, origin)
     }
 
     private fun handle(event: NodeEvent) {

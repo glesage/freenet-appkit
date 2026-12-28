@@ -38,6 +38,13 @@ enum AlertGrant: String {
     case notAsked = "default", granted, denied
 }
 
+/// The app's own page while its server runs.
+struct BundlePage: Identifiable {
+    let id = UUID()
+    let bundle: WebBundle
+    let origin: String
+}
+
 /// Owns the embedded node for the whole app and runs it only while the app is
 /// in the foreground.
 @MainActor
@@ -51,6 +58,10 @@ final class NodeHost: ObservableObject {
     /// Increases on every fresh session, so web views reload with new authority.
     @Published private(set) var sessionGeneration = 0
     @Published var alert: InAppAlert?
+    /// Permission questions from the node, oldest first.
+    @Published private(set) var permissionPrompts: [PermissionPrompt] = []
+    /// The tabs whose page from the node is on screen, not still loading.
+    @Published var nodePages: Set<DemoTab> = []
     /// An instruction the harness shows the person holding the phone.
     @Published var harnessPrompt: String?
     @Published var profile: NetworkProfile {
@@ -67,9 +78,13 @@ final class NodeHost: ObservableObject {
     private(set) var node: MobileNode?
     let directories: NodeDirectories
     private var listener: HostListener?
+    private var bundleServer: (bundle: WebBundle, server: BundleServer)?
     private var eventSinks: [UUID: (NodeEvent) -> Void] = [:]
     private var lifecycleSinks: [UUID: (LifecyclePhase) -> Void] = [:]
     private var preloaded: Set<String> = []
+    private var hasStarted = false
+    /// The last start or stop that was asked for.
+    private var lastStep: Task<Void, Never>?
     private let defaults = UserDefaults.standard
 
     enum Keys {
@@ -78,6 +93,7 @@ final class NodeHost: ObservableObject {
         static let alerts = "appkit.alerts"
         static let backend = "appkit.backend"
         static let port = "appkit.lastPort"
+        static let bundlePort = "appkit.lastBundlePort"
         /// Launch argument only: a query string for River's first load, for
         /// example `invitation=<code>`.
         static let riverQuery = "appkit.riverQuery"
@@ -128,13 +144,35 @@ final class NodeHost: ObservableObject {
 
     // MARK: Lifecycle
 
+    /// Run starts and stops one at a time, in the order they were asked for. A
+    /// quick return to the app must not start the node while it still stops.
+    private func inOrder<T>(_ step: @escaping @MainActor () async -> T) async -> T {
+        let previous = lastStep
+        let task = Task { @MainActor in
+            await previous?.value
+            return await step()
+        }
+        lastStep = Task { _ = await task.value }
+        return await task.value
+    }
+
     /// Start the node for the current profile. Repeated calls return the
     /// running node.
     @discardableResult
     func start() async -> NodeInfo? {
+        await inOrder { await self.startNow() }
+    }
+
+    func stop() async {
+        await inOrder { await self.stopNow() }
+    }
+
+    private func startNow() async -> NodeInfo? {
         do {
             let node = try currentNode()
             let info = try await node.start()
+            if hasStarted, info.session != self.info?.session { sessionGeneration += 1 }
+            hasStarted = true
             self.info = info
             self.status = node.status()
             self.lastError = nil
@@ -148,7 +186,9 @@ final class NodeHost: ObservableObject {
         }
     }
 
-    func stop() async {
+    private func stopNow() async {
+        // iOS closes the listening port of a suspended app.
+        try? await bundleServer?.server.stop()
         guard let node else { return }
         do {
             try await node.stop()
@@ -162,20 +202,24 @@ final class NodeHost: ObservableObject {
 
     /// Switch profile: stop the node, then start one with the new settings.
     func apply(profile newProfile: NetworkProfile) async {
-        await stop()
-        node?.setListener(listener: nil)
-        node = nil
-        preloaded = []
-        profile = newProfile
-        await start()
-        sessionGeneration += 1
+        await inOrder {
+            await self.stopNow()
+            self.node?.setListener(listener: nil)
+            self.node?.setPromptListener(listener: nil)
+            self.node = nil
+            self.preloaded = []
+            self.profile = newProfile
+            _ = await self.startNow()
+        }
     }
 
     private func currentNode() throws -> MobileNode {
         if let node { return node }
-        let node = try MobileNode(settings: settings(for: profile))
+        let node = try MobileNode.withKeyStore(
+            settings: settings(for: profile), keyStore: directories.keyStore)
         let listener = HostListener(host: self)
         node.setListener(listener: listener)
+        node.setPromptListener(listener: listener)
         self.listener = listener
         self.node = node
         return node
@@ -204,10 +248,9 @@ final class NodeHost: ObservableObject {
             }
         case .active:
             Task {
-                let wasRunning = self.info != nil
+                let before = self.sessionGeneration
                 await self.start()
-                if !wasRunning {
-                    self.sessionGeneration += 1
+                if self.sessionGeneration != before {
                     for sink in self.lifecycleSinks.values { sink(.resumed) }
                     self.log("resumed with a fresh session")
                 }
@@ -248,7 +291,60 @@ final class NodeHost: ObservableObject {
         lifecycleSinks[id] = nil
     }
 
+    // MARK: Permission prompts
+
+    /// The question to show natively. A page from the node shows it there.
+    var promptToShow: PermissionPrompt? {
+        nodePages.contains(selectedTab) ? nil : permissionPrompts.first
+    }
+
+    fileprivate func opened(_ prompt: PermissionPrompt) {
+        permissionPrompts.append(prompt)
+    }
+
+    fileprivate func closed(promptId: String) {
+        permissionPrompts.removeAll { $0.id == promptId }
+    }
+
+    /// Send an answer and say whether the node took it. The question goes away
+    /// when the node reports it closed, so a failed answer can be repeated.
+    func answer(_ prompt: PermissionPrompt, choice: Int) async -> Bool {
+        do {
+            try await node?.answerPrompt(id: prompt.id, choice: UInt32(choice))
+            return true
+        } catch {
+            log("a permission answer was not accepted: \(error)")
+            return false
+        }
+    }
+
     // MARK: Web apps
+
+    /// Serve the app's own page. It can have a new origin after every stop.
+    func serveBundle() async throws -> BundlePage {
+        try await inOrder { await self.serveBundleNow() }.get()
+    }
+
+    private func serveBundleNow() async -> Result<BundlePage, Error> {
+        do {
+            // A page that was still loading when the app left the foreground.
+            guard info != nil else { throw MobileError.NotRunning }
+            if bundleServer == nil {
+                let bundle = try WebBundle.open(dir: AppResources.bridgeTestBundle.path)
+                // The page's storage belongs to its origin, port included.
+                let lastPort = UInt16(clamping: defaults.integer(forKey: Keys.bundlePort))
+                bundleServer = (
+                    bundle, BundleServer(bundle: bundle, preferredPort: lastPort == 0 ? nil : lastPort)
+                )
+            }
+            let (bundle, server) = bundleServer!
+            let origin = try await server.start()
+            if let port = URL(string: origin)?.port { defaults.set(port, forKey: Keys.bundlePort) }
+            return .success(BundlePage(bundle: bundle, origin: origin))
+        } catch {
+            return .failure(error)
+        }
+    }
 
     /// Wait for a peer in network mode. Local mode has none to wait for.
     func waitForPeers(timeoutMs: UInt64 = 60_000) async -> Bool {
@@ -301,8 +397,9 @@ final class NodeHost: ObservableObject {
     }
 }
 
-/// Receives node events on a runtime thread and hands them to the main actor.
-final class HostListener: NodeEventListener, @unchecked Sendable {
+/// Receives node events and prompts on a runtime thread and hands them to the
+/// main actor.
+final class HostListener: NodeEventListener, PermissionPromptListener, @unchecked Sendable {
     private weak var host: NodeHost?
 
     init(host: NodeHost) {
@@ -312,6 +409,19 @@ final class HostListener: NodeEventListener, @unchecked Sendable {
     func onEvent(event: NodeEvent) {
         Task { @MainActor [weak host] in
             host?.handle(event)
+        }
+    }
+
+    // The main queue keeps the order, so a prompt never closes before it opens.
+    func onPrompt(prompt: PermissionPrompt) {
+        DispatchQueue.main.async { [weak host] in
+            MainActor.assumeIsolated { host?.opened(prompt) }
+        }
+    }
+
+    func onPromptClosed(id: String) {
+        DispatchQueue.main.async { [weak host] in
+            MainActor.assumeIsolated { host?.closed(promptId: id) }
         }
     }
 }

@@ -1,64 +1,22 @@
 import Foundation
 import WebKit
 
-/// Serves a verified `WebBundle` to a WKWebView under a custom URL scheme.
-/// Only files the bundle's manifest lists are served; everything else is 404.
-public final class WebBundleSchemeHandler: NSObject, WKURLSchemeHandler {
-    public static let scheme = "freenet-bundle"
-    private let bundle: WebBundle
-
-    public init(bundle: WebBundle) {
-        self.bundle = bundle
-    }
-
-    /// The URL of the bundle's index page.
-    public var indexURL: URL {
-        URL(string: "\(Self.scheme)://\(bundle.name())/index.html")!
-    }
-
-    public func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url else {
-            task.didFailWithError(URLError(.badURL))
-            return
-        }
-        let path = url.path.isEmpty ? "/" : url.path
-        if let file = bundle.resolve(urlPath: path) {
-            let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: "HTTP/1.1",
-                headerFields: [
-                    "Content-Type": file.contentType,
-                    "Content-Length": String(file.body.count),
-                    "Cache-Control": "no-store",
-                    "X-Content-SHA256": file.sha256,
-                ]
-            )!
-            task.didReceive(response)
-            task.didReceive(file.body)
-            task.didFinish()
-        } else {
-            let response = HTTPURLResponse(
-                url: url, statusCode: 404, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "text/plain"]
-            )!
-            task.didReceive(response)
-            task.didReceive(Data("not in the bundle manifest".utf8))
-            task.didFinish()
-        }
-    }
-
-    public func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
-}
-
 /// Carries bridge messages between a page and `WebBridge`. The page sends
 /// text through `window.webkit.messageHandlers.freenetHost`, and replies and
 /// events come back through `window.__freenetHostReceive`.
+///
+/// Only the main frame of a page from `origin` is answered, so nothing else
+/// the web view loads can give the host commands.
 public final class WebBridgeHost: NSObject, WKScriptMessageHandler {
     public static let handlerName = "freenetHost"
     public let bridge: WebBridge
+    public let origin: String
     public weak var webView: WKWebView?
 
-    public init(bridge: WebBridge) {
+    /// `origin` is the page's, as `BundleServer.start` returned it.
+    public init(bridge: WebBridge, origin: String) {
         self.bridge = bridge
+        self.origin = origin
     }
 
     /// Install the bridge script and message handler on a configuration.
@@ -73,7 +31,7 @@ public final class WebBridgeHost: NSObject, WKScriptMessageHandler {
     public func userContentController(
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
-        guard let text = message.body as? String else { return }
+        guard Self.isMainFrame(message, of: origin), let text = message.body as? String else { return }
         let bridge = self.bridge
         Task { @MainActor [weak self] in
             let reply = await bridge.handle(message: text)
@@ -81,12 +39,21 @@ public final class WebBridgeHost: NSObject, WKScriptMessageHandler {
         }
     }
 
+    /// Whether the main frame of a page from `origin` sent `message`.
+    public static func isMainFrame(_ message: WKScriptMessage, of origin: String) -> Bool {
+        let sender = message.frameInfo.securityOrigin
+        return message.frameInfo.isMainFrame
+            && origin == "\(sender.protocol)://\(sender.host):\(sender.port)"
+    }
+
     /// Send a reply or event to the page.
     @MainActor
     public func deliver(_ json: String) {
-        guard let webView else { return }
-        let literal = Self.jsStringLiteral(json)
-        webView.evaluateJavaScript("window.__freenetHostReceive && window.__freenetHostReceive(\(literal))")
+        // Checked inside the page: `webView.url` can already be the next one.
+        webView?.evaluateJavaScript("""
+            location.origin === \(Self.jsStringLiteral(origin)) && window.__freenetHostReceive
+              && window.__freenetHostReceive(\(Self.jsStringLiteral(json)))
+            """)
     }
 
     static func jsStringLiteral(_ text: String) -> String {

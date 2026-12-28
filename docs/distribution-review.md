@@ -13,7 +13,7 @@ A review of the complete iOS and Android demo packages against App Store and Goo
 | Contract and delegate Wasm | River's room contract and chat delegate, fetched from the network and run by the node | Same |
 | Interpreter | wasmtime's Pulley interpreter; no executable memory | Cranelift compiles Wasm to native code at run time on arm64-v8a and x86_64; Pulley on armeabi-v7a |
 | Signing | Development builds signed with a personal team (run on an iPhone 13 mini, iOS 27.0); no distribution certificate yet | Release APK signed with the debug key, for local runs only |
-| Entitlements and permissions | No entitlements. Info.plist: `NSAllowsLocalNetworking`, `NSLocalNetworkUsageDescription`, `UIFileSharingEnabled` (for collecting results) | `INTERNET`, `ACCESS_NETWORK_STATE`; cleartext allowed only to `127.0.0.1`, `localhost` and `appkit.bundle`; `profileable` for the shell |
+| Entitlements and permissions | No entitlements. Info.plist: `NSAllowsLocalNetworking`, `NSLocalNetworkUsageDescription`, `UIFileSharingEnabled` (for collecting results) | `INTERNET`, `ACCESS_NETWORK_STATE`; cleartext allowed only to `127.0.0.1` and `localhost`; `profileable` for the shell |
 | Lifecycle | The node runs only in the foreground; in-app alerts only while open; no background modes and no push | Same; no foreground service |
 
 ## App Store

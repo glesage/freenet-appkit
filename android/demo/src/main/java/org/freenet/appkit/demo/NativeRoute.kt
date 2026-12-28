@@ -22,7 +22,7 @@ import org.json.JSONObject
 object FixtureNode {
     suspend fun <T> run(context: Context, body: suspend (NodeInfo) -> T): T {
         val dirs = NodeDirectories.standard(context, "freenet-fixtures")
-        val node = MobileNode(dirs.settings(NodeMode.LOCAL))
+        val node = MobileNode.withKeyStore(dirs.settings(NodeMode.LOCAL), dirs.keyStore)
         val info = node.start()
         try {
             return body(info)

@@ -1,6 +1,7 @@
 package org.freenet.appkit.demo
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -27,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.freenet.mobile.PermissionPrompt
 import org.freenet.mobile.buildInfo
 import org.freenet.mobile.processMetrics
 import org.freenet.mobile.processMetricsJson
@@ -34,7 +36,7 @@ import org.freenet.mobile.runBackendConformance
 import org.freenet.mobile.verifyFixtures
 import org.json.JSONObject
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), HostScreen {
     enum class Tab(val label: String) { RIVER("River"), ATLAS("Atlas"), BRIDGE("Bridge"), NATIVE("Native"), NODE("Node") }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -49,6 +51,10 @@ class MainActivity : Activity() {
     private lateinit var nodeText: TextView
     private lateinit var nativeText: TextView
     private var harnessStarted = false
+    private var tab = Tab.RIVER
+    /** The node session [tab] was last shown for. */
+    private var shownGeneration = 0
+    private var promptDialog: Pair<String, AlertDialog>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,7 +68,7 @@ class MainActivity : Activity() {
         nodeView = buildNodeScreen()
         setContentView(buildShell())
         NodeHost.alertPresenter = { alert -> showAlert(alert) }
-        NodeHost.onChange { refreshNodeText() }
+        NodeHost.screen = this
         content.post {
             Harness.firstFrameUptimeMs = SystemClock.uptimeMillis()
             select(Tab.RIVER)
@@ -90,11 +96,24 @@ class MainActivity : Activity() {
         // Harness runs keep the node up unless the scenario measures the
         // lifecycle itself.
         val scenario = intent?.getStringExtra("appkit.scenario")
-        if (!harnessStarted || scenario in Harness.lifecycleScenarios) NodeHost.onBackground()
+        val harnessRuns = harnessStarted && scenario !in Harness.lifecycleScenarios
+        NodeHost.onBackground(keepRunning = harnessRuns || isChangingConfigurations)
     }
+
+    override fun nodeChanged() {
+        refreshNodeText()
+        // Pages of the last session cannot reach this one.
+        if (shownGeneration != NodeHost.sessionGeneration) select(tab)
+    }
+
+    override fun promptsChanged() = showPrompt()
 
     override fun onDestroy() {
         scope.cancel()
+        // The next activity can already be on screen.
+        if (NodeHost.screen === this) NodeHost.screen = null
+        promptDialog?.second?.dismiss()
+        bridge.close()
         super.onDestroy()
     }
 
@@ -122,6 +141,7 @@ class MainActivity : Activity() {
     fun bridgeReport(): JSONObject? = bridge.latestReport
 
     fun select(tab: Tab, autorun: Boolean = false) {
+        shownGeneration = NodeHost.sessionGeneration
         content.removeAllViews()
         val view = when (tab) {
             Tab.RIVER -> river.view.also { river.show() }
@@ -133,6 +153,58 @@ class MainActivity : Activity() {
         (view.parent as? ViewGroup)?.removeView(view)
         content.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         tabButtons.forEach { (t, button) -> button.alpha = if (t == tab) 1f else 0.55f }
+        this.tab = tab
+        showPrompt()
+    }
+
+    /** Show the oldest permission question, unless a page from the node does. */
+    private fun showPrompt() {
+        val nodePage = when (tab) {
+            Tab.RIVER -> river.isShown
+            Tab.ATLAS -> atlas.isShown
+            Tab.BRIDGE, Tab.NATIVE, Tab.NODE -> false
+        }
+        val prompt = if (nodePage) null else NodeHost.permissionPrompts.firstOrNull()
+        if (prompt?.id == promptDialog?.first) return
+        promptDialog?.second?.dismiss()
+        promptDialog = prompt?.let { it.id to promptDialog(it) }
+        promptDialog?.second?.show()
+    }
+
+    /**
+     * One button per answer. The one who asked chose the text, so who asked is
+     * the title.
+     */
+    private fun promptDialog(prompt: PermissionPrompt): AlertDialog {
+        val (scroll, list) = column()
+        prompt.webApp?.let { app ->
+            list.addView(TextView(this).apply { text = "For web app ${app.take(12)}" })
+        }
+        list.addView(TextView(this).apply { text = prompt.message; textSize = 16f; setPadding(0, 16, 0, 24) })
+        val buttons = mutableListOf<Button>()
+        fun enable(on: Boolean) = buttons.forEach { it.isEnabled = on }
+        prompt.labels.forEachIndexed { index, label ->
+            buttons += Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener {
+                    enable(false)
+                    scope.launch { enable(!NodeHost.answer(prompt, index)) }
+                }
+            }
+        }
+        buttons.forEach(list::addView)
+        // So a second tap meant for the previous question does not answer this one.
+        enable(false)
+        scope.launch {
+            delay(500)
+            enable(true)
+        }
+        return AlertDialog.Builder(this)
+            .setTitle(if (prompt.fromNode) "Freenet asks:" else "Delegate ${prompt.delegateKey.take(12)} asks:")
+            .setView(scroll)
+            .setCancelable(false)
+            .create()
     }
 
     // --- Layout ---------------------------------------------------------

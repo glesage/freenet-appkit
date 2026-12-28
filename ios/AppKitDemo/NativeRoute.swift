@@ -6,7 +6,8 @@ import Foundation
 enum FixtureNode {
     static func run<T>(_ body: (NodeInfo) async throws -> T) async throws -> T {
         let dirs = try NodeDirectories.standard(folder: "freenet-fixtures")
-        let node = try MobileNode(settings: dirs.settings(mode: .local))
+        let node = try MobileNode.withKeyStore(
+            settings: dirs.settings(mode: .local), keyStore: dirs.keyStore)
         let info = try await node.start()
         do {
             let result = try await body(info)

@@ -15,7 +15,8 @@ if [ "$kind" = "device" ]; then
     -sdk iphoneos -destination "$destination" -derivedDataPath build/ios/DerivedData \
     DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" -allowProvisioningUpdates build
 else
+  # Signed to run locally: the Keychain refuses an unsigned app.
   xcodebuild -quiet -project ios/AppKitDemo.xcodeproj -scheme AppKitDemo -configuration "$config" \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios/DerivedData \
-    CODE_SIGNING_ALLOWED=NO build
+    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual build
 fi
